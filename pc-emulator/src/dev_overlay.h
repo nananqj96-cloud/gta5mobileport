@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -105,6 +106,14 @@ public:
     }
 
     bool LaunchExe(const std::string& utf8Path, std::string& outError, bool forEmbed = false) {
+        return LaunchExeWithArgs(utf8Path, "", outError, forEmbed, nullptr);
+    }
+
+    bool LaunchExeWithArgs(const std::string& utf8Path,
+                           const std::string& utf8Args,
+                           std::string& outError,
+                           bool forEmbed = false,
+                           std::function<void(const std::string&)> onOutputLine = nullptr) {
         if (!IsExeFilePath(utf8Path)) {
             outError = "Selected file is not a Windows .exe executable.";
             return false;
@@ -132,7 +141,7 @@ public:
         }
 
         // Create a Job Object to automatically track child processes spawned by launchers/bootstrappers.
-        // When launched in fitanyexe embedded mode, set KILL_ON_JOB_CLOSE so closing ViceBox X
+        // When launched in embedded mode, set KILL_ON_JOB_CLOSE so closing ViceBox X
         // never leaves an invisible borderless .exe orphaned on the desktop!
         HANDLE hJob = CreateJobObjectW(nullptr, nullptr);
         if (hJob && forEmbed) {
@@ -141,42 +150,70 @@ public:
             SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
         }
 
+        HANDLE hPipeRead = nullptr;
+        HANDLE hPipeWrite = nullptr;
+        BOOL inheritHandles = FALSE;
+        if (onOutputLine) {
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength = sizeof(sa);
+            sa.bInheritHandle = TRUE;
+            if (CreatePipe(&hPipeRead, &hPipeWrite, &sa, 0)) {
+                SetHandleInformation(hPipeRead, HANDLE_FLAG_INHERIT, 0);
+                inheritHandles = TRUE;
+            }
+        }
+
         HANDLE hProc = nullptr;
         DWORD pid = 0;
 
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         if (forEmbed) {
-            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.dwFlags |= STARTF_USESHOWWINDOW;
             si.wShowWindow = SW_SHOWNOACTIVATE;
         }
+        if (hPipeWrite) {
+            si.dwFlags |= STARTF_USESTDHANDLES;
+            si.hStdOutput = hPipeWrite;
+            si.hStdError = hPipeWrite;
+            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        }
+
         PROCESS_INFORMATION pi{};
         std::wstring cmdLine = L"\"" + wPath + L"\"";
+        if (!utf8Args.empty()) {
+            cmdLine += L" " + Utf8ToWideLocal(utf8Args);
+        }
         std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
         cmdBuf.push_back(L'\0');
 
         if (CreateProcessW(
-                wPath.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                wPath.c_str(), cmdBuf.data(), nullptr, nullptr, inheritHandles,
                 CREATE_NEW_PROCESS_GROUP, nullptr,
                 wDir.empty() ? nullptr : wDir.c_str(), &si, &pi)) {
             hProc = pi.hProcess;
             pid = pi.dwProcessId;
             CloseHandle(pi.hThread);
+            if (hPipeWrite) { CloseHandle(hPipeWrite); hPipeWrite = nullptr; }
             if (hJob) {
                 AssignProcessToJobObject(hJob, hProc);
             }
         } else {
+            if (hPipeWrite) { CloseHandle(hPipeWrite); hPipeWrite = nullptr; }
+            if (hPipeRead) { CloseHandle(hPipeRead); hPipeRead = nullptr; }
             // Fallback for UAC-manifested executables
+            std::wstring wArgs = Utf8ToWideLocal(utf8Args);
             SHELLEXECUTEINFOW sei{};
             sei.cbSize = sizeof(sei);
             sei.fMask = SEE_MASK_NOCLOSEPROCESS;
             sei.lpVerb = L"open";
             sei.lpFile = wPath.c_str();
+            sei.lpParameters = wArgs.empty() ? nullptr : wArgs.c_str();
             sei.lpDirectory = wDir.empty() ? nullptr : wDir.c_str();
             sei.nShow = forEmbed ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL;
             if (!ShellExecuteExW(&sei) || !sei.hProcess) {
                 if (hJob) CloseHandle(hJob);
-                outError = "Windows failed to start the selected .exe executable.";
+                outError = "Windows failed to start the executable (" + shortName + ").";
                 return false;
             }
             hProc = sei.hProcess;
@@ -190,6 +227,7 @@ public:
             std::lock_guard<std::mutex> lk(mu_);
             hJob_ = hJob;
             hTargetProc_ = hProc;
+            hPipeRead_ = hPipeRead;
             targetPid_ = pid;
             targetExeName_ = shortName;
             targetFullPath_ = utf8Path;
@@ -209,7 +247,52 @@ public:
 
         limiterThread_ = std::thread([this]() { LimiterLoop(); });
         overlayThread_ = std::thread([this]() { OverlayLoop(); });
+        if (hPipeRead && onOutputLine) {
+            pipeThread_ = std::thread([this, hPipeRead, cb = std::move(onOutputLine)]() {
+                std::string acc;
+                char buf[512];
+                DWORD rd = 0;
+                while (!stopSession_.load()) {
+                    DWORD avail = 0;
+                    if (!PeekNamedPipe(hPipeRead, nullptr, 0, nullptr, &avail, nullptr)) {
+                        break;
+                    }
+                    if (avail == 0) {
+                        if (!IsAnyTargetAlive()) break;
+                        Sleep(40);
+                        continue;
+                    }
+                    DWORD toRead = std::min<DWORD>(avail, sizeof(buf));
+                    if (!ReadFile(hPipeRead, buf, toRead, &rd, nullptr) || rd == 0) break;
+                    acc.append(buf, rd);
+                    size_t nl = 0;
+                    while ((nl = acc.find('\n')) != std::string::npos) {
+                        std::string line = acc.substr(0, nl);
+                        acc.erase(0, nl + 1);
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (!line.empty()) cb(line);
+                    }
+                }
+                if (!acc.empty()) cb(acc);
+            });
+        }
         return true;
+    }
+
+    uint64_t QueryTargetReadBytes() const {
+        uint64_t total = 0;
+        auto pids = CollectTrackedPids();
+        for (DWORD p : pids) {
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p);
+            if (h) {
+                IO_COUNTERS io{};
+                if (GetProcessIoCounters(h, &io)) {
+                    total += static_cast<uint64_t>(io.ReadTransferCount + io.OtherTransferCount);
+                }
+                CloseHandle(h);
+            }
+        }
+        return total;
     }
 
     std::vector<DWORD> GetTrackedPids() const {
@@ -263,11 +346,13 @@ public:
 
         if (limiterThread_.joinable()) limiterThread_.join();
         if (overlayThread_.joinable()) overlayThread_.join();
+        if (pipeThread_.joinable()) pipeThread_.join();
 
         ResumeAllTrackedProcesses();
 
         {
             std::lock_guard<std::mutex> lk(mu_);
+            if (hPipeRead_) { CloseHandle(hPipeRead_); hPipeRead_ = nullptr; }
             if (hTargetProc_) { CloseHandle(hTargetProc_); hTargetProc_ = nullptr; }
             if (hJob_) { CloseHandle(hJob_); hJob_ = nullptr; }
             targetPid_ = 0;
@@ -1019,6 +1104,7 @@ private:
     mutable std::mutex mu_;
     HANDLE hJob_ = nullptr;
     HANDLE hTargetProc_ = nullptr;
+    HANDLE hPipeRead_ = nullptr;
     DWORD targetPid_ = 0;
     std::string targetExeName_;
     std::string targetFullPath_;
@@ -1036,6 +1122,7 @@ private:
 
     std::thread limiterThread_;
     std::thread overlayThread_;
+    std::thread pipeThread_;
 };
 
 } // namespace vicebox

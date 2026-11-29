@@ -62,6 +62,18 @@ struct EmulatorConfig {
     bool devFakeFpsEnabled  = false; // Cap launched GTA VI .exe max FPS
     int  devFakeFpsLimit    = 30;    // Target Max FPS (5..144)
 
+    // v3.1 "real gta 6" — Official unmodified chiaki-ng PS5 Remote Play mode (non-secret preferences only; credentials stay in Windows DPAPI vault)
+    bool realGta6Enabled          = false;
+    bool realGta6Res1080p         = true;
+    int  realGta6Fps              = 60;
+    int  realGta6BitrateMbps      = 20;
+    bool realGta6UseHevc          = false;
+    bool realGta6Supersample720p  = false;
+    bool realGta6ShowStats        = true;
+    bool realGta6SleepOnDisconnect = false;
+    int  realGta6VerifyMaxTries   = 5;
+    std::string realGta6LaunchScript;
+
     // Phase 2 staging directory
     std::string gta6TexturePackDir = ".\\packs\\gta6_vice";
 };
@@ -336,6 +348,16 @@ inline std::wstring GetConfigFilePath() {
     return L"vicebox_config.ini";
 }
 
+inline std::wstring GetRealGta6ScriptPath() {
+    wchar_t appData[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
+        std::wstring dir = std::wstring(appData) + L"\\ViceBoxX";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        return dir + L"\\realgta6_script.txt";
+    }
+    return L"realgta6_script.txt";
+}
+
 inline void SaveConfig(const EmulatorConfig& cfg) {
     std::filesystem::path cfgPath(GetConfigFilePath());
     std::ofstream f(cfgPath);
@@ -361,48 +383,77 @@ inline void SaveConfig(const EmulatorConfig& cfg) {
     f << "devFullOverlay=" << (cfg.devFullOverlay ? 1 : 0) << "\n";
     f << "devFakeFpsEnabled=" << (cfg.devFakeFpsEnabled ? 1 : 0) << "\n";
     f << "devFakeFpsLimit=" << cfg.devFakeFpsLimit << "\n";
+    f << "realGta6Enabled=" << (cfg.realGta6Enabled ? 1 : 0) << "\n";
+    f << "realGta6Res1080p=" << (cfg.realGta6Res1080p ? 1 : 0) << "\n";
+    f << "realGta6Fps=" << cfg.realGta6Fps << "\n";
+    f << "realGta6BitrateMbps=" << cfg.realGta6BitrateMbps << "\n";
+    f << "realGta6UseHevc=" << (cfg.realGta6UseHevc ? 1 : 0) << "\n";
+    f << "realGta6Supersample720p=" << (cfg.realGta6Supersample720p ? 1 : 0) << "\n";
+    f << "realGta6ShowStats=" << (cfg.realGta6ShowStats ? 1 : 0) << "\n";
+    f << "realGta6SleepOnDisconnect=" << (cfg.realGta6SleepOnDisconnect ? 1 : 0) << "\n";
+    f << "realGta6VerifyMaxTries=" << cfg.realGta6VerifyMaxTries << "\n";
     f << "rememberSession=" << (cfg.rememberSession ? 1 : 0) << "\n";
     if (cfg.rememberSession && !cfg.savedGamertag.empty()) {
         f << "gamertag=" << cfg.savedGamertag << "\n";
+    }
+    if (!cfg.realGta6LaunchScript.empty()) {
+        std::ofstream sf(std::filesystem::path(GetRealGta6ScriptPath()), std::ios::trunc);
+        if (sf.is_open()) sf << cfg.realGta6LaunchScript;
     }
 }
 
 inline void LoadConfig(EmulatorConfig& cfg) {
     std::filesystem::path cfgPath(GetConfigFilePath());
     std::ifstream f(cfgPath);
-    if (!f.is_open()) return;
-    std::string line;
-    while (std::getline(f, line)) {
-        auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string k = line.substr(0, eq);
-        std::string v = line.substr(eq + 1);
-        if (!v.empty() && v.back() == '\r') v.pop_back();
-        try {
-            if (k == "preset") cfg.preset = std::stoi(v);
-            else if (k == "resIndex") cfg.resIndex = std::stoi(v);
-            else if (k == "fpsIndex") cfg.fpsIndex = std::stoi(v);
-            else if (k == "shadowsIndex") cfg.shadowsIndex = std::stoi(v);
-            else if (k == "renderDistance") cfg.renderDistance = std::stoi(v);
-            else if (k == "gta5Mode") cfg.gta5Mode = std::stoi(v);
-            else if (k == "viewportMode") cfg.viewportMode = std::max(0, std::min(3, std::stoi(v)));
-            else if (k == "consoleTarget") cfg.consoleTarget = std::max(0, std::min(2, std::stoi(v)));
-            else if (k == "showDebugHud") cfg.showDebugHud = (std::stoi(v) != 0);
-            else if (k == "enableCheatMenu") cfg.enableCheatMenu = (std::stoi(v) != 0);
-            else if (k == "motionBlur") cfg.motionBlur = (std::stoi(v) != 0);
-            else if (k == "motionBlurStrength") cfg.motionBlurStrength = std::stoi(v);
-            else if (k == "optimizationMode") cfg.optimizationMode = (std::stoi(v) != 0);
-            else if (k == "lookSensitivity") cfg.lookSensitivity = std::max(20, std::min(300, std::stoi(v)));
-            else if (k == "psPlusTier") cfg.psPlusTier = v;
-            else if (k == "devGta6Enabled") cfg.devGta6Enabled = (std::stoi(v) != 0);
-            else if (k == "devFitAnyExe" || k == "fitanyexe") cfg.devFitAnyExe = (std::stoi(v) != 0);
-            else if (k == "devGta6ExePath") cfg.devGta6ExePath = v;
-            else if (k == "devFullOverlay") cfg.devFullOverlay = (std::stoi(v) != 0);
-            else if (k == "devFakeFpsEnabled") cfg.devFakeFpsEnabled = (std::stoi(v) != 0);
-            else if (k == "devFakeFpsLimit") cfg.devFakeFpsLimit = std::max(5, std::min(144, std::stoi(v)));
-            else if (k == "rememberSession") cfg.rememberSession = (std::stoi(v) != 0);
-            else if (k == "gamertag") cfg.savedGamertag = v;
-        } catch (...) {}
+    if (f.is_open()) {
+        std::string line;
+        while (std::getline(f, line)) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string v = line.substr(eq + 1);
+            if (!v.empty() && v.back() == '\r') v.pop_back();
+            try {
+                if (k == "preset") cfg.preset = std::stoi(v);
+                else if (k == "resIndex") cfg.resIndex = std::stoi(v);
+                else if (k == "fpsIndex") cfg.fpsIndex = std::stoi(v);
+                else if (k == "shadowsIndex") cfg.shadowsIndex = std::stoi(v);
+                else if (k == "renderDistance") cfg.renderDistance = std::stoi(v);
+                else if (k == "gta5Mode") cfg.gta5Mode = std::stoi(v);
+                else if (k == "viewportMode") cfg.viewportMode = std::max(0, std::min(3, std::stoi(v)));
+                else if (k == "consoleTarget") cfg.consoleTarget = std::max(0, std::min(2, std::stoi(v)));
+                else if (k == "showDebugHud") cfg.showDebugHud = (std::stoi(v) != 0);
+                else if (k == "enableCheatMenu") cfg.enableCheatMenu = (std::stoi(v) != 0);
+                else if (k == "motionBlur") cfg.motionBlur = (std::stoi(v) != 0);
+                else if (k == "motionBlurStrength") cfg.motionBlurStrength = std::stoi(v);
+                else if (k == "optimizationMode") cfg.optimizationMode = (std::stoi(v) != 0);
+                else if (k == "lookSensitivity") cfg.lookSensitivity = std::max(20, std::min(300, std::stoi(v)));
+                else if (k == "psPlusTier") cfg.psPlusTier = v;
+                else if (k == "devGta6Enabled") cfg.devGta6Enabled = (std::stoi(v) != 0);
+                else if (k == "devFitAnyExe" || k == "fitanyexe") cfg.devFitAnyExe = (std::stoi(v) != 0);
+                else if (k == "devGta6ExePath") cfg.devGta6ExePath = v;
+                else if (k == "devFullOverlay") cfg.devFullOverlay = (std::stoi(v) != 0);
+                else if (k == "devFakeFpsEnabled") cfg.devFakeFpsEnabled = (std::stoi(v) != 0);
+                else if (k == "devFakeFpsLimit") cfg.devFakeFpsLimit = std::max(5, std::min(144, std::stoi(v)));
+                else if (k == "realGta6Enabled") cfg.realGta6Enabled = (std::stoi(v) != 0);
+                else if (k == "realGta6Res1080p") cfg.realGta6Res1080p = (std::stoi(v) != 0);
+                else if (k == "realGta6Fps") cfg.realGta6Fps = (std::stoi(v) == 30) ? 30 : 60;
+                else if (k == "realGta6BitrateMbps") cfg.realGta6BitrateMbps = std::max(5, std::min(50, std::stoi(v)));
+                else if (k == "realGta6UseHevc") cfg.realGta6UseHevc = (std::stoi(v) != 0);
+                else if (k == "realGta6Supersample720p") cfg.realGta6Supersample720p = (std::stoi(v) != 0);
+                else if (k == "realGta6ShowStats") cfg.realGta6ShowStats = (std::stoi(v) != 0);
+                else if (k == "realGta6SleepOnDisconnect") cfg.realGta6SleepOnDisconnect = (std::stoi(v) != 0);
+                else if (k == "realGta6VerifyMaxTries") cfg.realGta6VerifyMaxTries = std::max(1, std::min(15, std::stoi(v)));
+                else if (k == "rememberSession") cfg.rememberSession = (std::stoi(v) != 0);
+                else if (k == "gamertag") cfg.savedGamertag = v;
+            } catch (...) {}
+        }
+    }
+    std::ifstream sf(std::filesystem::path(GetRealGta6ScriptPath()));
+    if (sf.is_open()) {
+        std::ostringstream ss;
+        ss << sf.rdbuf();
+        cfg.realGta6LaunchScript = ss.str();
     }
 }
 #else

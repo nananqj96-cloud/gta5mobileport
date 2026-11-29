@@ -42,7 +42,7 @@ cl /nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W3 /DNDEBUG /DUNICODE /D_UNICODE ^
     build_obj\resource.res ^
     /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF ^
     !WV2_LIBS! ^
-    d3d11.lib d3dcompiler.lib dxgi.lib dwmapi.lib winmm.lib winhttp.lib ws2_32.lib pdh.lib comdlg32.lib shell32.lib user32.lib gdi32.lib gdiplus.lib psapi.lib advapi32.lib imm32.lib ole32.lib ^
+    d3d11.lib d3dcompiler.lib dxgi.lib dwmapi.lib winmm.lib winhttp.lib ws2_32.lib iphlpapi.lib crypt32.lib bcrypt.lib pdh.lib comdlg32.lib shell32.lib user32.lib gdi32.lib gdiplus.lib psapi.lib advapi32.lib imm32.lib ole32.lib ^
     /OUT:..\releases\ViceBox-GTA6-Emulator.exe
 if errorlevel 1 (
     popd
