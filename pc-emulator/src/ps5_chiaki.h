@@ -731,7 +731,8 @@ public:
                         rgb.data() + (static_cast<size_t>(kRoiY + y) * w + kRoiX) * 3,
                         static_cast<size_t>(kRoiW) * 3);
         }
-        std::ofstream f(std::filesystem::path(GetTileTemplatePathW()), std::ios::binary | std::ios::trunc);
+        std::filesystem::path tplPath(GetTileTemplatePathW());
+        std::ofstream f(tplPath, std::ios::binary | std::ios::trunc);
         if (!f.is_open()) {
             outMsg = "Could not save tile template under %APPDATA%\\ViceBoxX.";
             return false;
@@ -877,7 +878,8 @@ private:
         // Method 1: Exact template match if user captured a GTA 6 tile reference
         static constexpr int kRoiX = 16, kRoiY = 20, kRoiW = 88, kRoiH = 60;
         static constexpr size_t kTplBytes = static_cast<size_t>(kRoiW) * kRoiH * 3;
-        std::ifstream tf(std::filesystem::path(GetTileTemplatePathW()), std::ios::binary);
+        std::filesystem::path tplPath(GetTileTemplatePathW());
+        std::ifstream tf(tplPath, std::ios::binary);
         if (tf.is_open()) {
             std::vector<uint8_t> tpl(kTplBytes);
             tf.read(reinterpret_cast<char*>(tpl.data()), static_cast<std::streamsize>(kTplBytes));

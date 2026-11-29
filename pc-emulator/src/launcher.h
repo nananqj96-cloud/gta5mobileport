@@ -397,7 +397,8 @@ inline void SaveConfig(const EmulatorConfig& cfg) {
         f << "gamertag=" << cfg.savedGamertag << "\n";
     }
     if (!cfg.realGta6LaunchScript.empty()) {
-        std::ofstream sf(std::filesystem::path(GetRealGta6ScriptPath()), std::ios::trunc);
+        std::filesystem::path sp(GetRealGta6ScriptPath());
+        std::ofstream sf(sp, std::ios::trunc);
         if (sf.is_open()) sf << cfg.realGta6LaunchScript;
     }
 }
@@ -449,7 +450,8 @@ inline void LoadConfig(EmulatorConfig& cfg) {
             } catch (...) {}
         }
     }
-    std::ifstream sf(std::filesystem::path(GetRealGta6ScriptPath()));
+    std::filesystem::path sp(GetRealGta6ScriptPath());
+    std::ifstream sf(sp);
     if (sf.is_open()) {
         std::ostringstream ss;
         ss << sf.rdbuf();

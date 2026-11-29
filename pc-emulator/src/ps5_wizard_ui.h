@@ -160,8 +160,9 @@ public:
                 bool canNext = !isBusy;
                 if (step_ == 2 && std::strlen(ipBuf_) < 7) canNext = false;
                 if (step_ == 3) {
-                    std::string err;
-                    if (!Ps5CredentialVault::ValidateAccountIdBase64(accountIdBuf_, err)) canNext = false;
+                    std::array<uint8_t, 8> acctBytes{};
+                    std::string normB64, err;
+                    if (!ps5_codec::ValidatePsnAccountId(accountIdBuf_, acctBytes, normB64, err)) canNext = false;
                 }
                 if (step_ == 4 && !pairedSuccess_ && !ctrl.HasRegisteredPs5()) canNext = false;
 
@@ -415,14 +416,17 @@ private:
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.56f, 0.92f, 1.0f));
         if (ImGui::Button(busy_.load() ? "Scanning Home Network..." : "Scan Home Network for PS5", ImVec2(250, 32))) {
             LaunchBgTask([this, onLog]() {
-                std::string err;
-                auto found = ps5_proto::DiscoverPs5OnLan(err, 2200);
+                auto found = ps5_proto::DiscoverPs5OnLan(2200);
                 std::lock_guard<std::mutex> lk(mu_);
                 discoveredHosts_ = found;
-                scanError_ = err;
-                if (!found.empty() && ipBuf_[0] == '\0') {
-                    std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", found[0].ip.c_str());
-                    selectedNickname_ = found[0].name;
+                if (found.empty()) {
+                    scanError_ = "No PS5 answered LAN broadcast on UDP 9302. Make sure your PS5 is on the same Wi-Fi/Ethernet network (and Remote Play is ON), or enter your PS5 IP manually below.";
+                } else {
+                    scanError_.clear();
+                    if (ipBuf_[0] == '\0') {
+                        std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", found[0].ip.c_str());
+                        selectedNickname_ = found[0].hostName;
+                    }
                 }
                 if (onLog) onLog("[REALGTA6] LAN scan found " + std::to_string(found.size()) + " PS5 console(s).");
             });
@@ -447,11 +451,11 @@ private:
                                   : (h.state == Ps5PowerState::Standby) ? "Rest Mode" : "Unknown";
                 char label[256];
                 std::snprintf(label, sizeof(label), "%s  (%s)  —  %s  |  %.1f ms##ps5h%zu",
-                              h.name.c_str(), h.ip.c_str(), stStr, h.rttMs, i);
+                              h.hostName.c_str(), h.ip.c_str(), stStr, h.rttMs, i);
                 bool sel = (std::string(ipBuf_) == h.ip);
                 if (ImGui::Selectable(label, sel, 0, ImVec2(0, 26))) {
                     std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", h.ip.c_str());
-                    selectedNickname_ = h.name;
+                    selectedNickname_ = h.hostName;
                     std::lock_guard<std::mutex> lk(mu_);
                     scanError_.clear();
                 }
@@ -475,7 +479,7 @@ private:
                 bool ok = ps5_proto::ProbePs5Host(ipCopy, h, err, 2000);
                 std::lock_guard<std::mutex> lk(mu_);
                 if (ok) {
-                    selectedNickname_ = h.name;
+                    selectedNickname_ = h.hostName;
                     scanError_.clear();
                     discoveredHosts_.clear();
                     discoveredHosts_.push_back(h);
@@ -513,9 +517,10 @@ private:
         ImGui::SetNextItemWidth(340);
         ImGui::InputText("##psn_account_id", accountIdBuf_, sizeof(accountIdBuf_));
 
-        std::string valErr;
+        std::array<uint8_t, 8> acctBytes{};
+        std::string normB64, valErr;
         if (std::strlen(accountIdBuf_) > 0) {
-            if (Ps5CredentialVault::ValidateAccountIdBase64(accountIdBuf_, valErr)) {
+            if (ps5_codec::ValidatePsnAccountId(accountIdBuf_, acctBytes, normB64, valErr)) {
                 ImGui::TextColored(ImVec4(0.35f, 0.96f, 0.62f, 1.0f),
                                    "Valid 8-byte Base64 PSN Account ID! Ready for Step 4.");
             } else {
@@ -539,8 +544,9 @@ private:
         ImGui::SetNextItemWidth(210);
         ImGui::InputText("##ps5_pin", pinBuf_, sizeof(pinBuf_), ImGuiInputTextFlags_CharsDecimal);
 
+        uint32_t parsedPin = 0;
         std::string pinErr;
-        bool pinValid = Ps5CredentialVault::ValidatePin8Digits(pinBuf_, pinErr);
+        bool pinValid = ps5_codec::ValidatePin8(pinBuf_, parsedPin, pinErr);
         ImGui::SameLine();
 
         ImGui::BeginDisabled(busy_.load() || !pinValid);
@@ -548,17 +554,27 @@ private:
         if (ImGui::Button(busy_.load() ? "Pairing with PS5..." : "Link PS5 Now", ImVec2(190, 28))) {
             std::string ipStr(ipBuf_);
             std::string acctStr(accountIdBuf_);
-            std::string pinStr(pinBuf_);
+            uint32_t pinNumCopy = parsedPin;
             // Immediately clear PIN from UI input buffer!
             SecureZeroMemory(pinBuf_, sizeof(pinBuf_));
 
-            LaunchBgTask([this, &ctrl, ipStr, acctStr, pinStr, onLog]() mutable {
+            LaunchBgTask([this, &ctrl, ipStr, acctStr, pinNumCopy, onLog]() mutable {
+                std::array<uint8_t, 8> acctBytes{};
+                std::string normB64, acctErr;
+                if (!ps5_codec::ValidatePsnAccountId(acctStr, acctBytes, normB64, acctErr)) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    pairErrMsg_ = acctErr;
+                    return;
+                }
+
                 Ps5Credentials newCreds{};
                 std::string regErr;
-                bool ok = ps5_proto::RegisterPs5Host(ipStr, acctStr, pinStr, newCreds, regErr);
-                SecureZeroMemory(pinStr.data(), pinStr.size());
+                bool ok = ps5_proto::RegisterPs5Host(ipStr, acctBytes, pinNumCopy, newCreds, regErr);
+                pinNumCopy = 0;
+                SecureZeroMemory(acctBytes.data(), acctBytes.size());
 
                 if (ok) {
+                    newCreds.psnAccountIdB64 = normB64;
                     std::string saveErr;
                     if (Ps5CredentialVault::Save(newCreds, saveErr)) {
                         ctrl.SetCredsInMemory(newCreds);
@@ -695,7 +711,7 @@ private:
                         char buf[256];
                         std::snprintf(buf, sizeof(buf),
                                       "[PASS] PS5 responded on LAN: %s | State: %s | Latency: %.1f ms\n",
-                                      h.name.c_str(), st, h.rttMs);
+                                      h.hostName.c_str(), st, h.rttMs);
                         report += buf;
                         if (!h.runningAppName.empty()) {
                             report += "       Currently running on PS5: " + h.runningAppName + "\n";
