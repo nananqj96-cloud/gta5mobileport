@@ -208,16 +208,18 @@ struct RealGta6OverlayConfig {
     float fxVignette           = 0.25f; // 0.0 .. 1.0
 
     // -------------------------------------------------------------------------
-    // 6. Keyboard + Mouse -> DualSense Controller (GTA VI Optimized + Custom Editor)
+    // 6. Keyboard + Mouse -> DualSense Controller (Minecraft-Smooth 500Hz Look!)
     // -------------------------------------------------------------------------
-    bool  kbmEnabled          = false;
+    bool  kbmEnabled          = true;  // Ready out-of-the-box: click game to look around like Minecraft!
     bool  kbmAutoCaptureMouse = true;
-    int   kbmBackend          = 0;     // 0=Auto (ViGEmBus if installed, else Built-In Bridge), 1=Built-In, 2=ViGEmBus DS4
-    float mouseSensX          = 1.85f; // 0.2 .. 5.0
-    float mouseSensY          = 1.65f; // 0.2 .. 5.0
-    float mouseAdsMult        = 0.58f; // 0.2 .. 1.2 (slows aim smoothly when holding L2/RMB)
-    float mouseDeadzone       = 0.22f; // 0.0 .. 0.40 (clears GTA console stick deadzone instantly!)
-    float mouseSmoothing      = 0.14f; // 0.0 .. 0.75
+    int   kbmBackend          = 0;     // 0=Auto (ViGEmBus 360° Analog if installed, else Built-In Bridge), 1=Built-In, 2=ViGEmBus DS4
+    float mouseMasterSens     = 1.80f; // 0.10 .. 8.00 (Main Minecraft-style Sensitivity multiplier; live [ / ] hotkeys!)
+    float mouseSensX          = 1.00f; // 0.25 .. 3.00 (Horizontal fine-tune ratio)
+    float mouseSensY          = 0.90f; // 0.25 .. 3.00 (Vertical fine-tune ratio)
+    float mouseCurve          = 0.70f; // 0.35 .. 1.25 (0.70 = Linear Minecraft 1:1 cancelling GTA stick curve)
+    float mouseAdsMult        = 0.60f; // 0.20 .. 1.20 (Precision slowdown while holding Aim / RMB / L2)
+    float mouseDeadzone       = 0.20f; // 0.00 .. 0.38 (Smooth GTA console anti-deadzone bypass)
+    float mouseSmoothing      = 0.06f; // 0.00 .. 0.65 (0.06 = ultra-crisp 18ms Minecraft response)
     bool  mouseInvertY        = false;
     std::array<uint32_t, kPadActionCount> bindings{};
 
@@ -254,7 +256,7 @@ struct RealGta6OverlayConfig {
         bindings[static_cast<int>(PadAction::L3)]          = VK_LCONTROL; // Crouch / Stealth / Horn
         bindings[static_cast<int>(PadAction::R3)]          = 'C';         // Look Behind / Special
         bindings[static_cast<int>(PadAction::Touchpad)]    = 'V';         // Camera View / Touchpad
-        bindings[static_cast<int>(PadAction::Options)]     = VK_ESCAPE;   // Pause / Full Map
+        bindings[static_cast<int>(PadAction::Options)]     = 'P';         // Pause / Full Map (Esc unlocks mouse like Minecraft!)
         bindings[static_cast<int>(PadAction::Share)]       = VK_F12;      // Capture
         bindings[static_cast<int>(PadAction::PsButton)]    = VK_HOME;     // PS Menu
         bindings[static_cast<int>(PadAction::DpadUp)]      = VK_UP;       // Phone
@@ -370,8 +372,10 @@ struct RealGta6OverlayConfig {
         f << "kbm_enabled=" << (kbmEnabled ? 1 : 0) << "\n";
         f << "kbm_auto_capture=" << (kbmAutoCaptureMouse ? 1 : 0) << "\n";
         f << "kbm_backend=" << kbmBackend << "\n";
+        f << "kbm_master_sens=" << mouseMasterSens << "\n";
         f << "kbm_sens_x=" << mouseSensX << "\n";
         f << "kbm_sens_y=" << mouseSensY << "\n";
+        f << "kbm_curve=" << mouseCurve << "\n";
         f << "kbm_ads_mult=" << mouseAdsMult << "\n";
         f << "kbm_deadzone=" << mouseDeadzone << "\n";
         f << "kbm_smooth=" << mouseSmoothing << "\n";
@@ -440,11 +444,13 @@ struct RealGta6OverlayConfig {
             else if (k == "kbm_enabled") kbmEnabled = toBool();
             else if (k == "kbm_auto_capture") kbmAutoCaptureMouse = toBool();
             else if (k == "kbm_backend") kbmBackend = std::clamp(toInt(0), 0, 2);
-            else if (k == "kbm_sens_x") mouseSensX = std::clamp(toFlt(1.45f), 0.2f, 5.0f);
-            else if (k == "kbm_sens_y") mouseSensY = std::clamp(toFlt(1.30f), 0.2f, 5.0f);
-            else if (k == "kbm_ads_mult") mouseAdsMult = std::clamp(toFlt(0.60f), 0.2f, 1.2f);
-            else if (k == "kbm_deadzone") mouseDeadzone = std::clamp(toFlt(0.14f), 0.0f, 0.35f);
-            else if (k == "kbm_smooth") mouseSmoothing = std::clamp(toFlt(0.20f), 0.0f, 0.75f);
+            else if (k == "kbm_master_sens") mouseMasterSens = std::clamp(toFlt(1.80f), 0.10f, 8.00f);
+            else if (k == "kbm_sens_x") mouseSensX = std::clamp(toFlt(1.00f), 0.25f, 3.00f);
+            else if (k == "kbm_sens_y") mouseSensY = std::clamp(toFlt(0.90f), 0.25f, 3.00f);
+            else if (k == "kbm_curve") mouseCurve = std::clamp(toFlt(0.70f), 0.35f, 1.25f);
+            else if (k == "kbm_ads_mult") mouseAdsMult = std::clamp(toFlt(0.60f), 0.20f, 1.20f);
+            else if (k == "kbm_deadzone") mouseDeadzone = std::clamp(toFlt(0.20f), 0.00f, 0.38f);
+            else if (k == "kbm_smooth") mouseSmoothing = std::clamp(toFlt(0.06f), 0.00f, 0.65f);
             else if (k == "kbm_invert_y") mouseInvertY = toBool();
             else if (k == "rec_game_audio") recGameAudio = toBool();
             else if (k == "rec_mic_audio") recMicAudio = toBool();

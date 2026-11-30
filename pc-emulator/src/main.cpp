@@ -569,47 +569,53 @@ static void ApplyCleanObsidianStyle() {
     st.WindowPadding = ImVec2(0, 0);
     st.WindowRounding = 0.0f;
     st.WindowBorderSize = 0.0f;
-    st.FrameRounding = 9.0f;
+    st.FrameRounding = 10.0f;
     st.FramePadding = ImVec2(13.0f, 10.0f);
     st.ItemSpacing = ImVec2(10.0f, 10.0f);
-    st.PopupRounding = 10.0f;
-    st.GrabRounding = 8.0f;
+    st.PopupRounding = 12.0f;
+    st.GrabRounding = 9.0f;
+    st.TabRounding = 9.0f;
+    st.ChildRounding = 12.0f;
     st.ScrollbarSize = 8.0f;
     st.ScrollbarRounding = 8.0f;
 
     ImVec4* c = st.Colors;
-    c[ImGuiCol_WindowBg]            = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ChildBg]             = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_Text]                = Palette::TextHi;
-    c[ImGuiCol_TextDisabled]        = Palette::TextDim;
-    c[ImGuiCol_FrameBg]             = ImVec4(0.035f, 0.048f, 0.086f, 0.92f);
-    c[ImGuiCol_FrameBgHovered]      = ImVec4(0.055f, 0.075f, 0.130f, 0.96f);
-    c[ImGuiCol_FrameBgActive]       = ImVec4(0.068f, 0.095f, 0.165f, 1.00f);
-    c[ImGuiCol_Border]              = ImVec4(1.0f, 1.0f, 1.0f, 0.11f);
-    c[ImGuiCol_CheckMark]           = Palette::Emerald;
-    c[ImGuiCol_SliderGrab]          = Palette::Emerald;
-    c[ImGuiCol_SliderGrabActive]    = Palette::Cyan;
-    c[ImGuiCol_Button]              = ImVec4(0.08f, 0.11f, 0.18f, 0.85f);
-    c[ImGuiCol_ButtonHovered]       = ImVec4(0.12f, 0.17f, 0.27f, 0.95f);
-    c[ImGuiCol_ButtonActive]        = ImVec4(0.10f, 0.65f, 0.42f, 0.95f);
-    c[ImGuiCol_PopupBg]             = ImVec4(0.055f, 0.072f, 0.125f, 0.97f);
-    c[ImGuiCol_Header]              = ImVec4(0.09f, 0.56f, 0.36f, 0.48f);
-    c[ImGuiCol_HeaderHovered]       = ImVec4(0.10f, 0.72f, 0.44f, 0.65f);
-    c[ImGuiCol_HeaderActive]        = ImVec4(0.10f, 0.86f, 0.48f, 0.78f);
-    c[ImGuiCol_ScrollbarBg]         = ImVec4(0.03f, 0.04f, 0.07f, 0.40f);
-    c[ImGuiCol_ScrollbarGrab]       = ImVec4(0.24f, 0.30f, 0.44f, 0.65f);
-    c[ImGuiCol_ScrollbarGrabHovered]= ImVec4(0.12f, 0.82f, 0.50f, 0.75f);
-    c[ImGuiCol_NavHighlight]        = Palette::Cyan;
+    c[ImGuiCol_WindowBg]             = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ChildBg]              = ImVec4(0.024f, 0.026f, 0.064f, 0.56f);
+    c[ImGuiCol_Text]                 = Palette::TextHi;
+    c[ImGuiCol_TextDisabled]         = Palette::TextDim;
+    c[ImGuiCol_FrameBg]              = ImVec4(0.028f, 0.032f, 0.078f, 0.90f);
+    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.068f, 0.062f, 0.165f, 0.96f);
+    c[ImGuiCol_FrameBgActive]        = ImVec4(0.105f, 0.088f, 0.245f, 1.00f);
+    c[ImGuiCol_Border]               = ImVec4(0.66f, 0.76f, 1.00f, 0.16f);
+    c[ImGuiCol_CheckMark]            = Palette::Cyan;
+    c[ImGuiCol_SliderGrab]           = Palette::NebulaViolet;
+    c[ImGuiCol_SliderGrabActive]     = Palette::Cyan;
+    c[ImGuiCol_Button]               = ImVec4(0.085f, 0.088f, 0.205f, 0.88f);
+    c[ImGuiCol_ButtonHovered]        = ImVec4(0.165f, 0.145f, 0.360f, 0.96f);
+    c[ImGuiCol_ButtonActive]         = ImVec4(0.380f, 0.240f, 0.820f, 0.98f);
+    c[ImGuiCol_PopupBg]              = ImVec4(0.030f, 0.034f, 0.086f, 0.97f);
+    c[ImGuiCol_Header]               = ImVec4(0.28f, 0.20f, 0.64f, 0.52f);
+    c[ImGuiCol_HeaderHovered]        = ImVec4(0.40f, 0.28f, 0.84f, 0.68f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(0.48f, 0.32f, 0.95f, 0.82f);
+    c[ImGuiCol_Tab]                  = ImVec4(0.065f, 0.070f, 0.165f, 0.90f);
+    c[ImGuiCol_TabHovered]           = ImVec4(0.32f, 0.22f, 0.72f, 0.92f);
+    c[ImGuiCol_TabActive]            = ImVec4(0.42f, 0.28f, 0.86f, 0.98f);
+    c[ImGuiCol_Separator]            = ImVec4(0.62f, 0.72f, 1.00f, 0.16f);
+    c[ImGuiCol_ScrollbarBg]          = ImVec4(0.02f, 0.02f, 0.06f, 0.44f);
+    c[ImGuiCol_ScrollbarGrab]        = ImVec4(0.30f, 0.28f, 0.56f, 0.68f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.52f, 0.38f, 0.96f, 0.84f);
+    c[ImGuiCol_NavHighlight]         = Palette::Cyan;
 }
 
-static const ImVec4 kPs5Blue   = ImVec4(0.14f, 0.52f, 0.98f, 1.0f);
-static const ImVec4 kDevGold   = ImVec4(0.98f, 0.78f, 0.18f, 1.0f);
-static const ImVec4 kDevGoldDk = ImVec4(0.68f, 0.44f, 0.06f, 1.0f);
+static const ImVec4 kPs5Blue   = ImVec4(0.26f, 0.58f, 1.00f, 1.0f); // Sirius Cosmic Blue
+static const ImVec4 kDevGold   = ImVec4(1.00f, 0.80f, 0.30f, 1.0f); // Solar Starlight Gold
+static const ImVec4 kDevGoldDk = ImVec4(0.70f, 0.46f, 0.12f, 1.0f);
 
 static ImVec4 GetConsoleAccent(int target) {
-    if (target == 2) return ImVec4(0.00f, 0.90f, 1.00f, 1.0f); // ViceOS Neo Cyan/Magenta
-    if (target == 1) return Palette::Emerald;
-    return kPs5Blue;
+    if (target == 2) return Palette::NebulaViolet; // ViceOS Neo Cosmic Violet
+    if (target == 1) return Palette::Emerald;      // Xbox Aurora Emerald
+    return Palette::CosmicBlue;                    // PS5 Sirius Cosmic Blue
 }
 
 static const char* GetConsoleRoute(int target) {
@@ -640,20 +646,27 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p0(0, 0), p1(winW, static_cast<float>(kHeaderHeight));
 
-    dl->AddRectFilled(p0, p1, IM_COL32(7, 10, 18, 226));
-    dl->AddLine(ImVec2(0, p1.y - 1.0f), ImVec2(winW, p1.y - 1.0f), IM_COL32(255, 255, 255, 20), 1.0f);
+    dl->AddRectFilled(p0, p1, IM_COL32(5, 6, 16, 232));
+    // Subtle twinkling micro-stars inside the translucent deep-space header bar!
+    for (int hs = 0; hs < 18; ++hs) {
+        float hx = std::fmod(42.0f + hs * 89.3f, std::max(120.0f, winW - 40.0f));
+        float hy = 7.0f + std::fmod(hs * 19.7f, 39.0f);
+        float tw = 0.25f + 0.45f * std::sin(time * (1.4f + (hs % 4) * 0.5f) + hs * 1.9f);
+        dl->AddCircleFilled(ImVec2(hx, hy), (hs % 5 == 0) ? 1.35f : 0.85f,
+                            ColAlpha(Palette::Starlight, tw), 6);
+    }
+    dl->AddLine(ImVec2(0, p1.y - 1.0f), ImVec2(winW, p1.y - 1.0f), IM_COL32(150, 175, 255, 34), 1.0f);
 
-    ImVec4 topAccentL = GetConsoleAccent(app.config.consoleTarget);
     dl->AddRectFilledMultiColor(
-        ImVec2(0, 0), ImVec2(winW, 2.0f),
-        ColAlpha(topAccentL, 0.90f), ColAlpha(Palette::Cyan, 0.88f),
-        ColAlpha(Palette::VicePink, 0.88f), ColAlpha(topAccentL, 0.90f));
+        ImVec2(0, 0), ImVec2(winW, 2.2f),
+        ColAlpha(Palette::NebulaViolet, 0.95f), ColAlpha(Palette::Cyan, 0.95f),
+        ColAlpha(Palette::VicePink, 0.92f), ColAlpha(Palette::NebulaViolet, 0.95f));
 
     const bool anyLiveViewport = viewportHost.IsVisible() || exeHost.IsVisible();
     const bool isPs5StreamLive = exeHost.IsVisible() && realGta6.IsSessionActive();
     const bool pcPort = overlayCfg.pcPortShowcaseMode;
 
-    // Left: ViceBox X Logo + Brand Title
+    // Left: ViceBox X Cosmic Eclipse Logo + Brand Title
     DrawViceBoxLogo(dl, ImVec2(28.0f, 27.0f), 13.5f, time, 1.0f);
     ImGui::PushFont(fonts.bold);
     dl->AddText(ImVec2(50.0f, 11.0f), ColAlpha(Palette::TextHi, 1.0f),
@@ -661,13 +674,13 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
     const char* subHdr = isPs5StreamLive
-        ? (pcPort ? "PC PORT  ·  RAGE 9 DX12  //  v3.5" : "REAL GTA 6 · PS5 LIVE  //  v3.5")
+        ? (pcPort ? "PC PORT  ·  RAGE 9 DX12  //  v4.0" : "REAL GTA 6 · COSMIC LIVE  //  v4.0")
         : (exeHost.IsVisible()
-               ? "EMBEDDED .EXE VIEWPORT  //  v3.5"
-               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.5"
-                                           : (pcPort ? "GTA VI PC PORT · CONSOLES  //  v3.5"
-                                                     : "PS5 · REAL GTA 6 · XBOX  //  v3.5")));
-    dl->AddText(ImVec2(50.0f, 30.0f), ColAlpha(Palette::TextDim, 0.95f), subHdr);
+               ? "EMBEDDED .EXE VIEWPORT  //  v4.0"
+               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v4.0"
+                                           : (pcPort ? "GTA VI PC PORT · COSMIC  //  v4.0"
+                                                     : "COSMIC EDITION · SPACE UI  //  v4.0")));
+    dl->AddText(ImVec2(50.0f, 30.0f), ColAlpha(Palette::TextMid, 0.85f), subHdr);
     ImGui::PopFont();
 
     // Center Controls:
@@ -677,38 +690,46 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     if (app.screen == AppScreen::Dashboard && isPs5StreamLive) {
         struct Ps5Btn { const char* id; const char* lbl; float w; ImVec4 col; int action; };
         const bool isRec = mediaRecorder.IsRecording();
-        const Ps5Btn btns[6] = {
-            { "##ps5_back",  pcPort ? "< GTA VI" : "< REAL GTA 6", 104.0f, Palette::TextMid, 0 },
-            { "##ps5_menu",  overlayUi.IsOpen() ? "CLOSE [U]" : "MENU [U]", 86.0f, Palette::VicePink, 4 },
-            { "##ps5_hud",   overlayCfg.inWindowDevOverlay ? "DEV HUD: ON" : "DEV HUD", 96.0f, Palette::Cyan, 1 },
-            { "##ps5_rec",   isRec ? "STOP REC" : "REC [F9]", 82.0f, isRec ? ImVec4(1.0f, 0.22f, 0.28f, 1.0f) : Palette::Emerald, 5 },
-            { "##ps5_full",  "FULLSCREEN",   90.0f, kDevGold, 2 },
-            { "##ps5_disc",  pcPort ? "EXIT GAME" : "DISCONNECT", 96.0f, ImVec4(0.95f, 0.24f, 0.34f, 1.0f), 3 }
+        const bool hasAnalog = kbmEngine.IsViGEmInstalled();
+        char mouseLbl[32]{};
+        if (!hasAnalog) {
+            std::snprintf(mouseLbl, sizeof(mouseLbl), "%s", kbmEngine.IsInstallingViGEm() ? "INSTALLING..." : "360 MOUSE");
+        } else {
+            std::snprintf(mouseLbl, sizeof(mouseLbl), "SENS %.0f%%", overlayCfg.mouseMasterSens * 100.0f);
+        }
+        const Ps5Btn btns[7] = {
+            { "##ps5_back",  pcPort ? "< GTA VI" : "< REAL GTA 6", 96.0f, Palette::TextMid, 0 },
+            { "##ps5_menu",  overlayUi.IsOpen() ? "CLOSE [U]" : "MENU [U]", 82.0f, Palette::VicePink, 4 },
+            { "##ps5_mouse", mouseLbl, 88.0f, hasAnalog ? Palette::NebulaViolet : Palette::SolarGold, 6 },
+            { "##ps5_hud",   overlayCfg.inWindowDevOverlay ? "DEV LOG: ON" : "DEV LOG", 92.0f, Palette::Cyan, 1 },
+            { "##ps5_rec",   isRec ? "STOP REC" : "REC [F9]", 78.0f, isRec ? ImVec4(1.0f, 0.22f, 0.28f, 1.0f) : Palette::Emerald, 5 },
+            { "##ps5_full",  "FULL", 52.0f, kDevGold, 2 },
+            { "##ps5_disc",  pcPort ? "EXIT" : "DISCONNECT", 86.0f, ImVec4(0.95f, 0.24f, 0.34f, 1.0f), 3 }
         };
         float totalW = 0.0f;
-        for (int i = 0; i < 6; ++i) totalW += btns[i].w + (i > 0 ? 5.0f : 0.0f);
+        for (int i = 0; i < 7; ++i) totalW += btns[i].w + (i > 0 ? 5.0f : 0.0f);
         float startX = (winW - totalW) * 0.5f;
         if (startX < 252.0f) startX = 252.0f;
         g_NavLeftX = startX - 8.0f;
         g_NavRightX = startX + totalW + 8.0f;
 
         dl->AddRectFilled(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
-                          IM_COL32(10, 15, 28, 224), 10.0f);
+                          IM_COL32(8, 9, 24, 232), 11.0f);
         dl->AddRect(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
-                    ColAlpha(pcPort ? Palette::VicePink : kPs5Blue, 0.45f), 10.0f);
+                    ColAlpha(Palette::NebulaViolet, 0.52f), 11.0f);
 
         float curX = startX;
         ImGui::PushFont(fonts.mono);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             const auto& b = btns[i];
             ImVec2 bp(curX, 13.0f);
             ImGui::SetCursorPos(bp);
             bool clicked = ImGui::InvisibleButton(b.id, ImVec2(b.w, 28.0f));
             bool hov = ImGui::IsItemHovered();
             dl->AddRectFilled(bp, ImVec2(bp.x + b.w, bp.y + 28.0f),
-                              ColAlpha(ImVec4(b.col.x, b.col.y, b.col.z, hov ? 0.34f : 0.14f), 1.0f), 7.0f);
+                              ColAlpha(ImVec4(b.col.x, b.col.y, b.col.z, hov ? 0.36f : 0.16f), 1.0f), 8.0f);
             dl->AddRect(bp, ImVec2(bp.x + b.w, bp.y + 28.0f),
-                        ColAlpha(b.col, hov ? 0.95f : 0.42f), 7.0f, 0, 1.1f);
+                        ColAlpha(b.col, hov ? 0.96f : 0.48f), 8.0f, 0, 1.1f);
             ImVec2 ts = ImGui::CalcTextSize(b.lbl);
             dl->AddText(ImVec2(bp.x + (b.w - ts.x) * 0.5f, bp.y + (28.0f - ts.y) * 0.5f),
                         ColAlpha(Palette::TextHi, 1.0f), b.lbl);
@@ -742,6 +763,14 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                 } else if (b.action == 4) {
                     overlayUi.ToggleOpen();
                     if (overlayUi.IsOpen()) kbmEngine.SetMouseLocked(false);
+                } else if (b.action == 6) {
+                    kbmEngine.SetMouseLocked(false);
+                    if (!hasAnalog && !kbmEngine.IsInstallingViGEm()) {
+                        kbmEngine.StartInstallViGEmBus();
+                        app.ShowToast("Installing ViGEmBus v1.22.0 (~4s) for true 360-degree Minecraft mouse turning!", Palette::NebulaViolet);
+                    } else {
+                        overlayUi.SetOpen(true);
+                    }
                 } else if (b.action == 5) {
                     if (mediaRecorder.IsRecording()) {
                         mediaRecorder.StopRecording();
@@ -761,11 +790,13 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
             }
             if (hov) {
                 if (b.action == 0) ImGui::SetTooltip(pcPort ? "Return to GTA VI Hub (keeps game running)" : "Return to Real GTA 6 tab (keeps PS5 connected)");
-                else if (b.action == 1) ImGui::SetTooltip("Toggle In-Window RAGE 9 Dev Telemetry Overlay [F10]");
+                else if (b.action == 1) ImGui::SetTooltip("Toggle In-Window Black RAGE 9 Dev Log Console [F10]");
                 else if (b.action == 2) ImGui::SetTooltip("Toggle Edge-to-Edge Fullscreen [F11]");
                 else if (b.action == 3) ImGui::SetTooltip(pcPort ? "Close GTA VI session cleanly" : "Disconnect PS5 Remote Play & return to Real GTA 6 tab");
-                else if (b.action == 4) ImGui::SetTooltip("Open ViceBox X Control Center (KBM, Frame Gen, ReShade, Dev HUD, Recorder) [U]");
+                else if (b.action == 4) ImGui::SetTooltip("Open ViceBox X Cosmic Control Center (Minecraft Mouse, Frame Gen, ReShade, Dev Log, Recorder) [U]");
                 else if (b.action == 5) ImGui::SetTooltip("Start / Stop 60 FPS Hardware MP4 Recorder with DualSense Mic [F9]");
+                else if (b.action == 6) ImGui::SetTooltip(hasAnalog ? "Open Minecraft Mouse Sensitivity & Controls (Live hotkeys: [ and ])"
+                                                                    : "1-Click Install signed ViGEmBus (~4s) for TRUE 360-degree Minecraft-smooth mouse look!");
             }
             curX += b.w + 5.0f;
         }
@@ -905,9 +936,9 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         g_NavRightX = startX + totalW + 8.0f;
 
         dl->AddRectFilled(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
-                          ColAlpha(ImVec4(0.04f, 0.06f, 0.11f, 0.85f), app.dashFade), 10.0f);
+                          ColAlpha(ImVec4(0.030f, 0.032f, 0.088f, 0.88f), app.dashFade), 11.0f);
         dl->AddRect(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
-                    ColAlpha(ImVec4(1, 1, 1, 0.08f), app.dashFade), 10.0f);
+                    ColAlpha(ImVec4(0.62f, 0.72f, 1.0f, 0.16f), app.dashFade), 11.0f);
 
         float curX = startX;
         float targetX = startX;
@@ -1136,12 +1167,12 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     ImVec2 cMax(cMin.x + cardW, cMin.y + cardH);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    DrawGlassCard(dl, cMin, cMax, 18.0f, Palette::Emerald, 0.35f + 0.15f * std::sin(time * 1.4f), alpha, false);
+    DrawGlassCard(dl, cMin, cMax, 20.0f, Palette::NebulaViolet, 0.42f + 0.18f * std::sin(time * 1.4f), alpha, false);
 
     dl->AddRectFilledMultiColor(
         ImVec2(cMin.x + 24.0f, cMin.y + 1.0f), ImVec2(cMax.x - 24.0f, cMin.y + 4.0f),
-        ColAlpha(kPs5Blue, alpha), ColAlpha(Palette::Cyan, alpha),
-        ColAlpha(Palette::VicePink, alpha), ColAlpha(Palette::Emerald, alpha));
+        ColAlpha(Palette::NebulaViolet, alpha), ColAlpha(Palette::Cyan, alpha),
+        ColAlpha(Palette::VicePink, alpha), ColAlpha(Palette::NebulaViolet, alpha));
 
     DrawViceBoxLogo(dl, ImVec2(cMin.x + cardW * 0.5f, cMin.y + 56.0f), 26.0f, time, alpha);
 
@@ -1152,14 +1183,14 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     ImGui::PopFont();
 
     ImGui::PushFont(fonts.mono);
-    const char* sub = "PS5 & XBOX SERIES X EMULATOR  //  CYBERLEEKS v2.1";
+    const char* sub = "DEEP SPACE HYPERVISOR  //  COSMIC EDITION v4.0";
     ImVec2 ss = ImGui::CalcTextSize(sub);
-    dl->AddText(ImVec2(cMin.x + (cardW - ss.x) * 0.5f, cMin.y + 124.0f), ColAlpha(Palette::Cyan, 0.85f * alpha), sub);
+    dl->AddText(ImVec2(cMin.x + (cardW - ss.x) * 0.5f, cMin.y + 124.0f), ColAlpha(Palette::Cyan, 0.90f * alpha), sub);
     ImGui::PopFont();
 
-    const char* gwText = "LOCAL CONSOLE HYPERVISOR · READY";
+    const char* gwText = "STARLIGHT ENGINE · ONLINE";
     ImVec2 gws = ImGui::CalcTextSize(gwText);
-    DrawStatusPill(dl, ImVec2(cMin.x + (cardW - (gws.x + 33.0f)) * 0.5f, cMin.y + 148.0f), gwText, Palette::Emerald, alpha, true);
+    DrawStatusPill(dl, ImVec2(cMin.x + (cardW - (gws.x + 34.0f)) * 0.5f, cMin.y + 148.0f), gwText, Palette::NebulaViolet, alpha, true);
 
     if (app.authenticating) {
         app.authTimer += dt;
@@ -1372,9 +1403,9 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         const float swH = 34.0f;
         ImVec2 sw0(winW - marginX - swW, topY + 17.0f);
         dl->AddRectFilled(sw0, ImVec2(sw0.x + swW, sw0.y + swH),
-                          ColAlpha(ImVec4(0.04f, 0.06f, 0.11f, 0.92f), alpha), 10.0f);
+                          ColAlpha(ImVec4(0.030f, 0.032f, 0.088f, 0.90f), alpha), 11.0f);
         dl->AddRect(sw0, ImVec2(sw0.x + swW, sw0.y + swH),
-                    ColAlpha(ImVec4(1, 1, 1, 0.12f), alpha), 10.0f);
+                    ColAlpha(ImVec4(0.64f, 0.74f, 1.0f, 0.18f), alpha), 11.0f);
 
         const char* cLabels[3] = { "PS5  (Port)", "XBOX  (Dash360)", "VICEOS NEO" };
         const ImVec4 cCols[3] = { kPs5Blue, Palette::Emerald, ImVec4(0.00f, 0.90f, 1.00f, 1.0f) };
@@ -1845,8 +1876,8 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
         const bool hasErr = (st.phase == RealGta6Phase::Error && !st.error.empty());
         const float heroH = hasErr ? 182.0f : (isConnecting ? 132.0f : 108.0f);
         ImVec2 h0 = SPos(x, y), h1 = SPos(x + w, y + heroH);
-        cdl->AddRectFilled(h0, h1, ColAlpha(ImVec4(0.035f, 0.085f, 0.19f, 0.86f), alpha), 12.0f);
-        cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : (pcPort ? Palette::VicePink : kPs5Blue)), 0.72f * alpha), 12.0f, 0, 1.5f);
+        cdl->AddRectFilled(h0, h1, ColAlpha(ImVec4(0.042f, 0.036f, 0.125f, 0.88f), alpha), 13.0f);
+        cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : (pcPort ? Palette::VicePink : Palette::NebulaViolet)), 0.78f * alpha), 13.0f, 0, 1.5f);
 
         float hx = x + 16.0f;
         float hy = y + 12.0f;
@@ -1992,7 +2023,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     // LEFT PANEL: PS5 Pairing & Engine Setup (Everything Inline!)
     {
         ImVec2 l0 = SPos(x, y), l1 = SPos(x + colW, y + panelH);
-        cdl->AddRectFilled(l0, l1, ColAlpha(ImVec4(0.045f, 0.065f, 0.115f, 0.84f), alpha), 12.0f);
+        cdl->AddRectFilled(l0, l1, ColAlpha(ImVec4(0.028f, 0.030f, 0.082f, 0.86f), alpha), 13.0f);
         cdl->AddRect(l0, l1, ColAlpha(kPs5Blue, 0.36f * alpha), 12.0f);
 
         float lx = x + 16.0f;
@@ -2161,7 +2192,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     {
         float rx0 = x + colW + colGap;
         ImVec2 r0 = SPos(rx0, y), r1 = SPos(rx0 + colW, y + panelH);
-        cdl->AddRectFilled(r0, r1, ColAlpha(ImVec4(0.045f, 0.065f, 0.115f, 0.84f), alpha), 12.0f);
+        cdl->AddRectFilled(r0, r1, ColAlpha(ImVec4(0.028f, 0.030f, 0.082f, 0.86f), alpha), 13.0f);
         cdl->AddRect(r0, r1, ColAlpha(Palette::Cyan, 0.34f * alpha), 12.0f);
 
         float rx = rx0 + 16.0f;
@@ -2990,9 +3021,9 @@ static void RenderToast(AppState& app, float winW, float winH, float dt) {
     ImVec2 p0((winW - tw) * 0.5f, y);
     ImVec2 p1(p0.x + tw, p0.y + th);
 
-    dl->AddRectFilled(p0, p1, ColAlpha(ImVec4(0.045f, 0.058f, 0.105f, 0.96f), app.toastSlide), 10.0f);
-    dl->AddRect(p0, p1, ColAlpha(app.toastCol, 0.72f * app.toastSlide), 10.0f, 0, 1.3f);
-    dl->AddCircleFilled(ImVec2(p0.x + 16.0f, p0.y + th * 0.5f), 4.0f, ColAlpha(app.toastCol, app.toastSlide), 12);
+    dl->AddRectFilled(p0, p1, ColAlpha(ImVec4(0.028f, 0.030f, 0.082f, 0.96f), app.toastSlide), 12.0f);
+    dl->AddRect(p0, p1, ColAlpha(app.toastCol, 0.82f * app.toastSlide), 12.0f, 0, 1.35f);
+    DrawStarSparkle(dl, ImVec2(p0.x + 16.0f, p0.y + th * 0.5f), 4.5f, app.toastCol, app.toastSlide);
     dl->AddText(ImVec2(p0.x + 28.0f, p0.y + (th - ts.y) * 0.5f), ColAlpha(Palette::TextHi, app.toastSlide), app.toastMsg.c_str());
 }
 
@@ -3024,7 +3055,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     g_hWnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         wc.lpszClassName,
-        L"VICEBOX X v3.5 — Real GTA 6 (GPU Compositor · Smooth KBM · Frame Gen · ReShade · Dev Console)",
+        L"VICEBOX X v4.0 COSMIC — Real GTA 6 (Minecraft-Smooth Mouse · Starfield Space UI · Frame Gen · ReShade · Dev Console)",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, nullptr);
@@ -3118,8 +3149,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         if (overlayCfg.pcPortShowcaseMode != lastPcPortTitle) {
             lastPcPortTitle = overlayCfg.pcPortShowcaseMode;
             SetWindowTextW(g_hWnd, lastPcPortTitle
-                ? L"Grand Theft Auto VI — PC Port (ViceBox X v3.5 · RAGE 9 DX12)"
-                : L"VICEBOX X v3.5 — Real GTA 6 (GPU Compositor · Smooth KBM · Frame Gen · ReShade · Dev Console)");
+                ? L"Grand Theft Auto VI — PC Port (ViceBox X v4.0 Cosmic · RAGE 9 DX12)"
+                : L"VICEBOX X v4.0 COSMIC — Real GTA 6 (Minecraft-Smooth Mouse · Starfield Space UI · Frame Gen · ReShade · Dev Console)");
         }
     };
     SyncWindowTitleForMode();
@@ -3278,7 +3309,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ParticleSystem particles;
     particles.Init(static_cast<float>(winW), static_cast<float>(winH));
 
-    app.PushLog("[HYPERVISOR] ViceBox X v3.5 initialized (250Hz Smooth KBM Mouse Look + Zero-Stuck Compositor + Black RAGE 9 Dev Log Console + 30->60 Frame Gen + ReShade + Recorder)");
+    app.PushLog("[HYPERVISOR] ViceBox X v4.0 COSMIC initialized (500Hz Minecraft-Smooth Mouse Translator + Animated Deep-Space Starfield UI + Black RAGE 9 Dev Console + Frame Gen + ReShade + Recorder)");
     app.PushLog(compOk
                     ? "[COMPOSITOR] D3D11 HLSL Optical-Flow FrameGen & ReShade FX shader pipeline compiled cleanly"
                     : "[COMPOSITOR] WARNING: D3D11 shader compiler unavailable — compositor fallback");
@@ -3303,12 +3334,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     auto prevClock = std::chrono::steady_clock::now();
     float elapsedTime = 0.0f;
     float hwPollAcc = 0.0f;
-    bool prevF11Down = false;
-    bool prevUDown   = false;
-    bool prevF8Down  = false;
-    bool prevAltDown = false;
-    bool prevF9Down  = false;
-    bool prevF10Down = false;
+    bool prevF11Down  = false;
+    bool prevUDown    = false;
+    bool prevF8Down   = false;
+    bool prevAltDown  = false;
+    bool prevEscDown  = false;
+    bool prevBrkLDown = false;
+    bool prevBrkRDown = false;
+    bool prevF9Down   = false;
+    bool prevF10Down  = false;
     bool running = true;
 
     while (running) {
@@ -3422,8 +3456,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         }
         prevUDown = uDown;
 
-        bool f8Down  = ((GetAsyncKeyState(VK_F8) & 0x8000) != 0);
-        bool altDown = ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0);
+        bool f8Down   = ((GetAsyncKeyState(VK_F8) & 0x8000) != 0);
+        bool altDown  = ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0);
+        bool escDown  = ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0);
         if (((f8Down && !prevF8Down) || (altDown && !prevAltDown)) &&
             winFocused && g_IsRealGta6Live && overlayCfg.kbmEnabled &&
             !overlayUi.IsOpen() && !overlayUi.IsRebinding()) {
@@ -3431,8 +3466,35 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
             kbmEngine.SetMouseLocked(wantLock, wantLock ? &vr : nullptr);
         }
+        // Pressing [Esc] while mouse is locked releases cursor instantly — just like Minecraft!
+        if (escDown && !prevEscDown && winFocused && g_IsRealGta6Live &&
+            kbmEngine.IsMouseLocked() && !overlayUi.IsOpen() && !overlayUi.IsRebinding()) {
+            kbmEngine.SetMouseLocked(false);
+        }
         prevF8Down  = f8Down;
         prevAltDown = altDown;
+        prevEscDown = escDown;
+
+        // Live in-game Minecraft Mouse Sensitivity hotkeys: [ (-10%) and ] (+10%)!
+        bool brkLDown = ((GetAsyncKeyState(VK_OEM_4) & 0x8000) != 0);
+        bool brkRDown = ((GetAsyncKeyState(VK_OEM_6) & 0x8000) != 0);
+        if (winFocused && inRealGta6Context && !io.WantTextInput && !overlayUi.IsRebinding()) {
+            if (brkLDown && !prevBrkLDown) {
+                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens - 0.15f, 0.10f, 8.00f);
+                overlayCfg.Save();
+                char sb[64]{};
+                std::snprintf(sb, sizeof(sb), "Mouse Sensitivity: %.0f%%  (Use [ / ] or [U] Menu)", overlayCfg.mouseMasterSens * 100.0f);
+                app.ShowToast(sb, Palette::NebulaViolet);
+            } else if (brkRDown && !prevBrkRDown) {
+                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens + 0.15f, 0.10f, 8.00f);
+                overlayCfg.Save();
+                char sb[64]{};
+                std::snprintf(sb, sizeof(sb), "Mouse Sensitivity: %.0f%%  (Use [ / ] or [U] Menu)", overlayCfg.mouseMasterSens * 100.0f);
+                app.ShowToast(sb, Palette::Cyan);
+            }
+        }
+        prevBrkLDown = brkLDown;
+        prevBrkRDown = brkRDown;
 
         bool f9Down = ((GetAsyncKeyState(VK_F9) & 0x8000) != 0);
         if (f9Down && !prevF9Down && winFocused && g_IsRealGta6Live && !overlayUi.IsRebinding()) {

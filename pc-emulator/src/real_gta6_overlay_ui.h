@@ -355,13 +355,17 @@ public:
                         ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 0.95f, 0.96f, 1.0f)), recTxt);
         }
 
-        // Bottom-right compact shortcut pill (hidden when U menu OR Dev Log Console is open so nothing overlaps!)
+        // Bottom-right compact cosmic shortcut pill (hidden when U menu OR Dev Log Console is open!)
         if (!open_ && !cfg.inWindowDevOverlay) {
+            char sensBuf[24]{};
+            std::snprintf(sensBuf, sizeof(sensBuf), "%.0f%%", cfg.mouseMasterSens * 100.0f);
             std::string hint;
             if (pad.mouseLocked) {
-                hint = "MOUSE LOCKED  |  [U] Menu  |  [Alt/F8] Unlock  |  [F9] Rec  |  [F10] Dev Log";
+                hint = std::string("MOUSE LOCKED (Sens ") + sensBuf + ")  |  [Esc] Unlock  |  [/] Sens  |  [U] Menu  |  [F10] Dev Log";
+            } else if (cfg.kbmEnabled && !pad.vigemInstalled) {
+                hint = "Click Game to Look  |  [U] Install 360 Analog Mouse (4s) & Sens  |  [F10] Dev Log";
             } else if (cfg.kbmEnabled) {
-                hint = "Click Game to Lock Mouse  |  [U] Menu  |  [F9] Rec  |  [F10] Dev Log";
+                hint = std::string("Click Game to Look (Sens ") + sensBuf + ")  |  [/] Sens  |  [U] Menu  |  [F10] Dev Log";
             } else {
                 hint = "[U] Controls & FX  |  [F9] Rec  |  [F10] Dev Log  |  [F11] Fullscreen";
             }
@@ -370,11 +374,11 @@ public:
             float px = vpX + vpW - pw - 12.0f;
             float py = vpY + vpH - 32.0f;
             dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + 23.0f),
-                              ImGui::ColorConvertFloat4ToU32(ImVec4(0.02f, 0.03f, 0.06f, 0.72f)), 11.0f);
+                              ImGui::ColorConvertFloat4ToU32(ImVec4(0.025f, 0.028f, 0.075f, 0.80f)), 11.0f);
             dl->AddRect(ImVec2(px, py), ImVec2(px + pw, py + 23.0f),
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.20f, 0.85f, 1.0f, 0.34f)), 11.0f);
+                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.38f, 1.0f, 0.48f)), 11.0f);
             dl->AddText(monoFont, 11.5f, ImVec2(px + 11.0f, py + 5.0f),
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.86f, 0.93f, 1.0f, 0.92f)), hint.c_str());
+                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.90f, 0.94f, 1.0f, 0.94f)), hint.c_str());
         }
 
         dl->PopClipRect();
@@ -412,36 +416,51 @@ public:
             }
         }
 
-        // Subtle backdrop dim strictly inside the ViceBox X viewport so live ReShade/FG preview stays visible!
+        // Cosmic void backdrop veil strictly inside the ViceBox X viewport
         ImDrawList* bgDl = ImGui::GetForegroundDrawList();
         bgDl->AddRectFilled(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + vpH),
-                            ImGui::ColorConvertFloat4ToU32(ImVec4(0.015f, 0.02f, 0.045f, 0.42f)));
+                            ImGui::ColorConvertFloat4ToU32(ImVec4(0.012f, 0.014f, 0.042f, 0.50f)));
 
-        const float modalW = std::clamp(vpW - 48.0f, 680.0f, 980.0f);
-        const float modalH = std::clamp(vpH - 42.0f, 440.0f, 640.0f);
+        const float modalW = std::clamp(vpW - 44.0f, 700.0f, 1000.0f);
+        const float modalH = std::clamp(vpH - 38.0f, 460.0f, 660.0f);
         const float mx = vpX + (vpW - modalW) * 0.5f;
         const float my = vpY + (vpH - modalH) * 0.5f;
 
         ImGui::SetNextWindowPos(ImVec2(mx, my), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Always);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.042f, 0.055f, 0.105f, 0.94f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.85f, 1.0f, 0.65f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.028f, 0.032f, 0.078f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.56f, 0.38f, 1.0f, 0.72f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.6f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
         if (ImGui::Begin("##ViceBoxUKeyOverlay", nullptr, flags)) {
+            // Cosmic starlight top header ribbon inside the modal
+            ImDrawList* mdl = ImGui::GetWindowDrawList();
+            mdl->AddRectFilledMultiColor(
+                ImVec2(mx + 14.0f, my + 1.0f), ImVec2(mx + modalW - 14.0f, my + 3.5f),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.36f, 1.0f, 0.95f)),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(0.22f, 0.84f, 1.0f, 0.95f)),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(0.94f, 0.32f, 0.72f, 0.95f)),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.36f, 1.0f, 0.95f)));
+            for (int si = 0; si < 16; ++si) {
+                float sx = mx + 24.0f + std::fmod(si * 71.3f, modalW - 48.0f);
+                float sy = my + 10.0f + std::fmod(si * 17.7f, 28.0f);
+                mdl->AddCircleFilled(ImVec2(sx, sy), (si % 3 == 0) ? 1.4f : 0.9f,
+                                     ImGui::ColorConvertFloat4ToU32(ImVec4(0.84f, 0.90f, 1.0f, 0.35f)), 6);
+            }
+
             // Header row
             ImGui::PushFont(boldFont);
-            ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f),
+            ImGui::TextColored(ImVec4(0.76f, 0.86f, 1.0f, 1.0f),
                                cfg.pcPortShowcaseMode
-                                   ? "GTA VI PC PORT  //  CONTROLS, 60 FPS FRAME GEN, RESHADE & RECORDER  [U]"
-                                   : "VICEBOX X  //  REAL GTA 6 IN-WINDOW CONTROL CENTER  [U]");
+                                   ? "GTA VI PC PORT  //  COSMIC CONTROL CENTER  [U]"
+                                   : "VICEBOX X COSMIC  //  REAL GTA 6 CONTROL CENTER  [U]");
             ImGui::PopFont();
             ImGui::SameLine(modalW - 148.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.14f, 0.24f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.56f, 0.16f, 0.34f, 0.95f));
             if (ImGui::Button("Close [U]", ImVec2(116.0f, 26.0f))) {
                 SetOpen(false);
             }
@@ -452,9 +471,9 @@ public:
             ImGui::Spacing();
             {
                 auto quickToggle = [&](const char* id, const char* label, bool& val, ImVec4 onCol) {
-                    ImGui::PushStyleColor(ImGuiCol_Button, val ? onCol : ImVec4(0.12f, 0.15f, 0.24f, 0.95f));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, val ? ImVec4(onCol.x * 1.15f, onCol.y * 1.15f, onCol.z * 1.15f, 1.0f)
-                                                                      : ImVec4(0.18f, 0.22f, 0.34f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, val ? onCol : ImVec4(0.08f, 0.09f, 0.19f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, val ? ImVec4(std::min(1.0f, onCol.x * 1.18f), std::min(1.0f, onCol.y * 1.18f), std::min(1.0f, onCol.z * 1.18f), 1.0f)
+                                                                      : ImVec4(0.14f, 0.16f, 0.30f, 1.0f));
                     std::string full = std::string(label) + (val ? ": ON" : ": OFF") + "##qt_" + id;
                     if (ImGui::Button(full.c_str(), ImVec2(0.0f, 28.0f))) {
                         val = !val;
@@ -463,18 +482,18 @@ public:
                     ImGui::PopStyleColor(2);
                 };
 
-                quickToggle("kbm", "KBM -> Pad", cfg.kbmEnabled, ImVec4(0.08f, 0.44f, 0.85f, 1.0f));
+                quickToggle("kbm", "Minecraft Mouse/KBM", cfg.kbmEnabled, ImVec4(0.36f, 0.24f, 0.88f, 1.0f));
                 ImGui::SameLine();
-                quickToggle("fg", "30->60 FrameGen", cfg.frameGenEnabled, ImVec4(0.06f, 0.56f, 0.34f, 1.0f));
+                quickToggle("fg", "30->60 FrameGen", cfg.frameGenEnabled, ImVec4(0.10f, 0.56f, 0.44f, 1.0f));
                 ImGui::SameLine();
-                quickToggle("rs", "ReShade FX", cfg.reshadeEnabled, ImVec4(0.76f, 0.16f, 0.52f, 1.0f));
+                quickToggle("rs", "ReShade FX", cfg.reshadeEnabled, ImVec4(0.72f, 0.20f, 0.58f, 1.0f));
                 ImGui::SameLine();
-                quickToggle("dev", "In-Window Dev HUD", cfg.inWindowDevOverlay, ImVec4(0.55f, 0.38f, 0.06f, 1.0f));
+                quickToggle("dev", "Dev Log Console", cfg.inWindowDevOverlay, ImVec4(0.18f, 0.46f, 0.78f, 1.0f));
                 ImGui::SameLine();
-                quickToggle("fps", "Fake FPS", cfg.fakeFpsEnabled, ImVec4(0.45f, 0.24f, 0.72f, 1.0f));
+                quickToggle("fps", "FPS Cap", cfg.fakeFpsEnabled, ImVec4(0.46f, 0.24f, 0.74f, 1.0f));
                 ImGui::SameLine();
                 bool isRec = recorder.IsRecording();
-                ImGui::PushStyleColor(ImGuiCol_Button, isRec ? ImVec4(0.84f, 0.10f, 0.18f, 1.0f) : ImVec4(0.20f, 0.14f, 0.22f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_Button, isRec ? ImVec4(0.84f, 0.12f, 0.24f, 1.0f) : ImVec4(0.16f, 0.12f, 0.26f, 0.95f));
                 if (ImGui::Button(isRec ? "STOP REC [F9]" : "REC [F9]", ImVec2(0.0f, 28.0f))) {
                     if (onToggleRecord) onToggleRecord();
                 }
@@ -485,7 +504,7 @@ public:
 
             // 5 Clean Sub-Tabs
             if (ImGui::BeginTabBar("##UOverlayTabs")) {
-                if (ImGui::BeginTabItem("  KBM + Mouse -> Controller  ")) {
+                if (ImGui::BeginTabItem("  Minecraft Mouse & KBM  ")) {
                     changed |= RenderKbmTab(cfg, kbm, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
@@ -544,41 +563,54 @@ private:
 
         ImGui::BeginChild("##kbm_scroll", ImVec2(0, 0), false);
 
-        // Top enable + Mouse Lock + Backend status row
-        if (ImGui::Checkbox("Enable Keyboard + Mouse -> DualSense Controller", &cfg.kbmEnabled)) changed = true;
-        ImGui::SameLine(390.0f);
-        if (ImGui::Checkbox("Auto-Lock & Hide Mouse When Clicking Game", &cfg.kbmAutoCaptureMouse)) changed = true;
+        // Top enable + Mouse Lock + Minecraft 360 Analog Status Banner
+        if (ImGui::Checkbox("Enable Minecraft-Smooth Mouse & Keyboard", &cfg.kbmEnabled)) changed = true;
+        ImGui::SameLine(370.0f);
+        if (ImGui::Checkbox("Click Game to Lock & Hide Cursor ([Esc] unlocks)", &cfg.kbmAutoCaptureMouse)) changed = true;
 
-        ImGui::PushFont(monoFont);
-        ImGui::TextColored(pad.usingViGEm ? ImVec4(0.20f, 0.96f, 0.56f, 1.0f) : ImVec4(1.0f, 0.80f, 0.25f, 1.0f),
-                           "Active Driver: %s", pad.backendStatus.c_str());
-        ImGui::PopFont();
-
-        // ViGEmBus 1-click installer / backend selector
-        ImGui::SetNextItemWidth(260.0f);
-        const char* backends[3] = {
-            "Auto (ViGEmBus Analog if installed)",
-            "Built-In Zero-Driver Bridge (Instant)",
-            "ViGEmBus Virtual DualShock 4 (360° Analog)"
-        };
-        if (ImGui::Combo("Input Backend", &cfg.kbmBackend, backends, 3)) changed = true;
-        ImGui::SameLine();
+        // Prominent 1-Click ViGEmBus Callout when not yet installed (explains WHY this makes turning 100% Minecraft-smooth!)
         if (!pad.vigemInstalled) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.07f, 0.26f, 0.92f));
+            ImGui::BeginChild("##vigem_cta", ImVec2(0.0f, 64.0f), true);
+            ImGui::PushFont(boldFont);
+            ImGui::TextColored(ImVec4(0.76f, 0.88f, 1.0f, 1.0f),
+                               "WANT 100%% MINECRAFT-SMOOTH 360-DEGREE ANALOG MOUSE TURNING?");
+            ImGui::PopFont();
+            ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.96f, 0.92f),
+                               "Install signed ViGEmBus v1.22.0 in 1 click (~4 sec) so Windows gives Real GTA 6 a true analog right-stick!");
+            ImGui::SameLine();
             ImGui::BeginDisabled(kbm.IsInstallingViGEm());
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.52f, 0.34f, 1.0f));
-            if (ImGui::Button(kbm.IsInstallingViGEm() ? "Installing ViGEmBus..." : "1-Click Install ViGEmBus (True Analog Mouse)")) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.24f, 0.92f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.54f, 0.34f, 1.00f, 1.0f));
+            if (ImGui::Button(kbm.IsInstallingViGEm() ? "Installing (~4s)..." : "1-CLICK INSTALL ViGEmBus (TRUE ANALOG)")) {
                 kbm.StartInstallViGEmBus();
             }
-            ImGui::PopStyleColor();
+            ImGui::PopStyleColor(2);
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button("Refresh")) kbm.RefreshViGEmStatus();
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
         } else {
-            ImGui::TextColored(ImVec4(0.20f, 0.96f, 0.56f, 1.0f), "[ViGEmBus Ready]");
+            ImGui::PushFont(monoFont);
+            ImGui::TextColored(ImVec4(0.24f, 0.95f, 0.66f, 1.0f),
+                               "ACTIVE: %s   [500Hz Sliding-Window Translator LIVE]", pad.backendStatus.c_str());
+            ImGui::PopFont();
         }
+
+        // Backend selector + install feedback
+        ImGui::SetNextItemWidth(290.0f);
+        const char* backends[3] = {
+            "Auto (ViGEmBus 360 Analog if installed)",
+            "Built-In Zero-Driver Modulated Bridge",
+            "ViGEmBus Virtual DualShock 4 (360 Analog)"
+        };
+        if (ImGui::Combo("Input Backend", &cfg.kbmBackend, backends, 3)) changed = true;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Live Sens Hotkeys:  [  (-10%)  /  ]  (+10%)   |   Pause: [P]   |   Unlock Mouse: [Esc]");
         std::string instMsg = kbm.GetInstallStatus();
         if (!instMsg.empty()) {
-            ImGui::TextColored(ImVec4(0.22f, 0.92f, 1.0f, 1.0f), "%s", instMsg.c_str());
+            ImGui::TextColored(ImVec4(0.32f, 0.90f, 1.0f, 1.0f), "%s", instMsg.c_str());
         }
 
         ImGui::Separator();
@@ -588,17 +620,45 @@ private:
         const float availW = ImGui::GetContentRegionAvail().x;
         const float leftW = std::min(430.0f, availW * 0.48f);
 
-        ImGui::BeginChild("##ds_visual_col", ImVec2(leftW, 385.0f), true);
+        ImGui::BeginChild("##ds_visual_col", ImVec2(leftW, 0.0f), true);
         {
+            // Put Minecraft-Smooth Mouse Sensitivity RIGHT AT THE TOP so it's instant zero-scroll!
             ImGui::PushFont(boldFont);
-            ImGui::TextColored(ImVec4(0.20f, 0.92f, 1.0f, 1.0f), "INTERACTIVE DUALSENSE VISUAL MAPPER");
+            ImGui::TextColored(ImVec4(0.54f, 0.88f, 1.0f, 1.0f), "MINECRAFT-SMOOTH MOUSE SENSITIVITY");
+            ImGui::PopFont();
+
+            float sensPct = cfg.mouseMasterSens * 100.0f;
+            if (ImGui::SliderFloat("Master Sensitivity", &sensPct, 10.0f, 800.0f, "%.0f%%")) {
+                cfg.mouseMasterSens = std::clamp(sensPct / 100.0f, 0.10f, 8.00f);
+                changed = true;
+            }
+            if (ImGui::SmallButton("Slow 100%"))      { cfg.mouseMasterSens = 1.00f; changed = true; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Minecraft 180%")) { cfg.mouseMasterSens = 1.80f; changed = true; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Fast 280%"))      { cfg.mouseMasterSens = 2.80f; changed = true; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Hyper 420%"))     { cfg.mouseMasterSens = 4.20f; changed = true; }
+
+            if (ImGui::SliderFloat("Horizontal Ratio (X)", &cfg.mouseSensX, 0.25f, 3.00f, "%.2fx")) changed = true;
+            if (ImGui::SliderFloat("Vertical Ratio (Y)", &cfg.mouseSensY, 0.25f, 3.00f, "%.2fx")) changed = true;
+            if (ImGui::SliderFloat("ADS Aim Slowdown", &cfg.mouseAdsMult, 0.20f, 1.20f, "%.2fx")) changed = true;
+            if (ImGui::SliderFloat("Response Curve", &cfg.mouseCurve, 0.35f, 1.25f, "%.2f (0.70=Linear)")) changed = true;
+            if (ImGui::SliderFloat("Anti-Deadzone", &cfg.mouseDeadzone, 0.00f, 0.38f, "%.2f")) changed = true;
+            if (ImGui::SliderFloat("Smoothing", &cfg.mouseSmoothing, 0.00f, 0.65f, "%.2f")) changed = true;
+            if (ImGui::Checkbox("Invert Y-Axis", &cfg.mouseInvertY)) changed = true;
+
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::PushFont(boldFont);
+            ImGui::TextColored(ImVec4(0.68f, 0.56f, 1.0f, 1.0f), "INTERACTIVE DUALSENSE VISUAL MAPPER");
             ImGui::PopFont();
             ImGui::TextDisabled("Click ANY button on the DualSense below to map a key or mouse button!");
 
             // Custom Vector DualSense Controller Canvas
             const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
-            const float cw = leftW - 20.0f;
-            const float ch = 225.0f;
+            const float cw = leftW - 24.0f;
+            const float ch = 215.0f;
             ImGui::InvisibleButton("##ds_canvas_bg", ImVec2(cw, ch));
             ImDrawList* dl = ImGui::GetWindowDrawList();
 
@@ -706,23 +766,13 @@ private:
             };
             drawStick(-46, 30, pad.lx, pad.ly, PadAction::L3, "L3");
             drawStick( 46, 30, pad.rx, pad.ry, PadAction::R3, "R3");
-
-            // Mouse Camera Look Tuning Sliders
-            ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f), "Mouse -> Right Stick Camera Tuning");
-            if (ImGui::SliderFloat("Mouse Sens X", &cfg.mouseSensX, 0.25f, 5.00f, "%.2f")) changed = true;
-            if (ImGui::SliderFloat("Mouse Sens Y", &cfg.mouseSensY, 0.25f, 5.00f, "%.2f")) changed = true;
-            if (ImGui::SliderFloat("ADS Aim Mult (L2)", &cfg.mouseAdsMult, 0.20f, 1.20f, "%.2fx")) changed = true;
-            if (ImGui::SliderFloat("Stick Deadzone Boost", &cfg.mouseDeadzone, 0.00f, 0.40f, "%.2f")) changed = true;
-            if (ImGui::SliderFloat("Mouse Smoothing", &cfg.mouseSmoothing, 0.00f, 0.70f, "%.2f")) changed = true;
-            if (ImGui::Checkbox("Invert Y-Axis", &cfg.mouseInvertY)) changed = true;
         }
         ImGui::EndChild();
 
         ImGui::SameLine();
 
         // RIGHT COLUMN: Full Custom Button Mapping Table + GTA VI Presets!
-        ImGui::BeginChild("##ds_bind_list", ImVec2(0, 385.0f), true);
+        ImGui::BeginChild("##ds_bind_list", ImVec2(0, 0.0f), true);
         {
             ImGui::PushFont(boldFont);
             ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.22f, 1.0f), "GTA VI CUSTOM BUTTON MAPPER");

@@ -327,10 +327,10 @@ private:
                                         std::min(560.0f, vp->WorkSize.y - 40.0f)),
                                  ImGuiCond_Always);
 
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.055f, 0.075f, 0.125f, 0.98f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.54f, 0.98f, 0.72f));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.028f, 0.032f, 0.078f, 0.97f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.56f, 0.38f, 1.00f, 0.78f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
 
         bool open = wizardOpen_;
         if (ImGui::BeginPopupModal("PS5 Remote Play Setup Wizard##ps5wiz", &open,
