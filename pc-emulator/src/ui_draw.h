@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imgui.h"
+#include "saas_theme.h"
 #include "sound_engine.h"
 #include <algorithm>
 #include <cmath>
@@ -64,59 +65,54 @@ inline void DrawStarSparkle(ImDrawList* dl, ImVec2 c, float size, ImVec4 col, fl
     dl->AddCircleFilled(c, std::max(1.0f, size * 0.28f), ColAlpha(Palette::Starlight, alpha), 8);
 }
 
-// ==================== VECTOR LOGO: VICEBOX X COSMIC ECLIPSE ====================
+// ==================== VECTOR LOGO: VICEBOX X COSMIC ECLIPSE (THEME-AWARE) ====================
 inline void DrawViceBoxLogo(ImDrawList* dl, ImVec2 center, float radius, float time, float alpha = 1.0f) {
-    // Deep nebula atmospheric halo behind cosmic emblem
-    dl->AddCircleFilled(center, radius * 1.85f, ColAlpha(ImVec4(0.50f, 0.28f, 1.00f, 0.13f), alpha), 32);
-    dl->AddCircleFilled(center, radius * 1.32f, ColAlpha(ImVec4(0.22f, 0.80f, 1.00f, 0.15f), alpha), 28);
+    const SaasTheme& th = GetActiveTheme();
+    dl->AddCircleFilled(center, radius * 1.75f, ColAlpha(ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.13f), alpha), 32);
+    dl->AddCircleFilled(center, radius * 1.25f, ColAlpha(ImVec4(th.accentSecondary.x, th.accentSecondary.y, th.accentSecondary.z, 0.14f), alpha), 28);
 
-    // Tilted celestial planetary orbit ellipse behind/around emblem
+    // Tilted celestial planetary orbit ellipse
     constexpr int kOrbSegs = 28;
     ImVec2 prevPt{};
     const float tilt = -0.34f;
     const float ct = std::cos(tilt), st = std::sin(tilt);
-    const float rx = radius * 1.48f;
-    const float ry = radius * 0.42f;
+    const float rx = radius * 1.46f;
+    const float ry = radius * 0.40f;
     for (int i = 0; i <= kOrbSegs; ++i) {
         float a = (static_cast<float>(i) / static_cast<float>(kOrbSegs)) * 6.2831853f;
         float lx = std::cos(a) * rx;
         float ly = std::sin(a) * ry;
         ImVec2 pt(center.x + lx * ct - ly * st, center.y + lx * st + ly * ct);
         if (i > 0) {
-            float front = (std::sin(a) > 0.0f) ? 0.52f : 0.18f;
-            dl->AddLine(prevPt, pt, ColAlpha(Palette::Cyan, front * alpha), 1.3f);
+            float front = (std::sin(a) > 0.0f) ? 0.50f : 0.16f;
+            dl->AddLine(prevPt, pt, ColAlpha(th.accentSecondary, front * alpha), 1.25f);
         }
         prevPt = pt;
     }
 
-    // Event-horizon black-space disc
-    dl->AddCircleFilled(center, radius, ColAlpha(ImVec4(0.025f, 0.030f, 0.075f, 0.98f), alpha), 32);
+    dl->AddCircleFilled(center, radius, ColAlpha(ImVec4(th.bgVoidTop.x, th.bgVoidTop.y, th.bgVoidTop.z, 0.98f), alpha), 32);
 
-    // Dual rotating Andromeda Violet & Pulsar Cyan eclipse arcs
-    float a0 = time * 0.85f;
+    float a0 = time * 0.80f;
     dl->PathArcTo(center, radius * 0.92f, a0, a0 + 2.35f, 24);
-    dl->PathStroke(ColAlpha(Palette::NebulaViolet, 0.94f * alpha), 0, std::max(1.6f, radius * 0.12f));
+    dl->PathStroke(ColAlpha(th.accentPrimary, 0.94f * alpha), 0, std::max(1.5f, radius * 0.12f));
     dl->PathArcTo(center, radius * 0.92f, a0 + 3.14159f, a0 + 3.14159f + 2.25f, 24);
-    dl->PathStroke(ColAlpha(Palette::Cyan, 0.94f * alpha), 0, std::max(1.6f, radius * 0.12f));
+    dl->PathStroke(ColAlpha(th.accentSecondary, 0.94f * alpha), 0, std::max(1.5f, radius * 0.12f));
 
-    // Crisp starlight rim
-    dl->AddCircle(center, radius, ColAlpha(ImVec4(0.80f, 0.88f, 1.0f, 0.24f), alpha), 28, 1.0f);
+    dl->AddCircle(center, radius, ColAlpha(th.borderStrong, alpha), 28, 1.0f);
 
-    // Luminous Cosmic X strokes + bright pulsar core
     float d = radius * 0.43f;
-    float thick = std::max(2.0f, radius * 0.20f);
+    float thick = std::max(1.9f, radius * 0.20f);
     dl->AddLine(ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d),
-                ColAlpha(Palette::Cyan, alpha), thick);
+                ColAlpha(th.accentPrimary, alpha), thick);
     dl->AddLine(ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d),
-                ColAlpha(Palette::VicePink, alpha), thick);
-    DrawStarSparkle(dl, center, radius * 0.32f, Palette::Starlight, 0.95f * alpha);
+                ColAlpha(th.accentSecondary, alpha), thick);
+    DrawStarSparkle(dl, center, radius * 0.30f, Palette::Starlight, 0.95f * alpha);
 
-    // Orbiting mini star moon along the tilted ring
-    float moonA = time * 1.45f;
+    float moonA = time * 1.40f;
     float mx = std::cos(moonA) * rx;
     float my = std::sin(moonA) * ry;
     ImVec2 moonPos(center.x + mx * ct - my * st, center.y + mx * st + my * ct);
-    dl->AddCircleFilled(moonPos, std::max(1.8f, radius * 0.14f), ColAlpha(Palette::Starlight, 0.95f * alpha), 10);
+    dl->AddCircleFilled(moonPos, std::max(1.6f, radius * 0.13f), ColAlpha(Palette::Starlight, 0.92f * alpha), 10);
 }
 
 // ==================== SPINNING DUAL-ORBIT COSMIC LOADER ====================
@@ -142,56 +138,103 @@ inline void DrawSpinnerRing(ImDrawList* dl, ImVec2 center, float radius, float t
     DrawStarSparkle(dl, center, radius * 0.19f * (0.8f + 0.25f * pulse), Palette::Starlight, 0.82f * alpha);
 }
 
-// ==================== COSMIC FROSTED DEEP-SPACE GLASS CARD ====================
+// ==================== SAAS ELEVATED OBSIDIAN GLASS CARD (THEME-AWARE) ====================
 inline void DrawGlassCard(ImDrawList* dl, ImVec2 pMin, ImVec2 pMax, float rounding,
                           ImVec4 accentCol, float hoverT, float alpha = 1.0f, bool disabled = false) {
-    // Deep void ambient shadow
+    const SaasTheme& th = GetActiveTheme();
+    // Subtle SaaS ambient drop shadow
     dl->AddRectFilled(
-        ImVec2(pMin.x - 5.0f, pMin.y + 7.0f),
-        ImVec2(pMax.x + 5.0f, pMax.y + 12.0f),
-        ColAlpha(ImVec4(0.0f, 0.0f, 0.02f, 0.52f + 0.16f * hoverT), alpha),
-        rounding + 5.0f);
+        ImVec2(pMin.x - 2.0f, pMin.y + 4.0f),
+        ImVec2(pMax.x + 2.0f, pMax.y + 8.0f),
+        ColAlpha(ImVec4(0.0f, 0.0f, 0.01f, 0.42f + 0.14f * hoverT), alpha),
+        rounding + 3.0f);
 
-    // Soft cosmic nebula halo on hover
     if (hoverT > 0.01f) {
         dl->AddRect(
-            ImVec2(pMin.x - 2.0f, pMin.y - 2.0f),
-            ImVec2(pMax.x + 2.0f, pMax.y + 2.0f),
-            ColAlpha(accentCol, (disabled ? 0.16f : 0.34f) * hoverT * alpha),
-            rounding + 2.0f, 0, 3.2f);
+            ImVec2(pMin.x - 1.5f, pMin.y - 1.5f),
+            ImVec2(pMax.x + 1.5f, pMax.y + 1.5f),
+            ColAlpha(accentCol, (disabled ? 0.12f : 0.24f) * hoverT * alpha),
+            rounding + 1.5f, 0, 2.2f);
     }
 
-    // Translucent cosmic obsidian card fill (lets the animated starfield breathe softly through!)
-    ImVec4 bgFill = disabled
-        ? ImVec4(0.028f, 0.030f, 0.068f, 0.80f)
-        : ImVec4(0.030f, 0.036f, 0.084f, 0.84f);
+    ImVec4 bgFill = disabled ? th.surfaceSubtle : th.surfaceBase;
     dl->AddRectFilled(pMin, pMax, ColAlpha(bgFill, alpha), rounding);
 
-    // Subtle interstellar nebula vertical tint wash at top of card
+    // Subtle SaaS top-edge accent wash (tasteful Linear/Vercel polish)
     dl->AddRectFilledMultiColor(
         ImVec2(pMin.x + 1.0f, pMin.y + 1.0f),
-        ImVec2(pMax.x - 1.0f, std::min(pMax.y - 1.0f, pMin.y + 84.0f)),
-        ColAlpha(accentCol, (0.08f + 0.10f * hoverT) * alpha),
-        ColAlpha(Palette::NebulaViolet, (0.05f + 0.06f * hoverT) * alpha),
+        ImVec2(pMax.x - 1.0f, std::min(pMax.y - 1.0f, pMin.y + 62.0f)),
+        ColAlpha(accentCol, (0.045f + 0.065f * hoverT) * alpha),
+        ColAlpha(th.accentPrimary, (0.025f + 0.045f * hoverT) * alpha),
         ColAlpha(accentCol, 0.0f),
         ColAlpha(accentCol, 0.0f));
 
-    // Luminous starlight hairline border
-    ImVec4 borderCol = LerpColor(ImVec4(0.66f, 0.76f, 1.00f, 0.16f), accentCol, 0.24f + 0.58f * hoverT);
-    dl->AddRect(pMin, pMax, ColAlpha(borderCol, alpha), rounding, 0, 1.05f + 0.55f * hoverT);
+    // Crisp 1px SaaS hairline border with smooth hover accent highlight
+    ImVec4 borderCol = LerpColor(th.borderHairline, accentCol, 0.12f + 0.56f * hoverT);
+    dl->AddRect(pMin, pMax, ColAlpha(borderCol, alpha), rounding, 0, 1.0f + 0.35f * hoverT);
 
-    // Crisp specular starlight gleam along top edge
+    // Top specular glass highlight
     dl->AddLine(
         ImVec2(pMin.x + rounding, pMin.y + 1.0f),
         ImVec2(pMax.x - rounding, pMin.y + 1.0f),
-        ColAlpha(ImVec4(0.84f, 0.90f, 1.00f, 0.20f + 0.18f * hoverT), alpha),
+        ColAlpha(ImVec4(1.0f, 1.0f, 1.0f, 0.12f + 0.12f * hoverT), alpha),
         1.0f);
+}
 
-    // Subtle celestial micro-star glint near top-right corner of card
-    if ((pMax.x - pMin.x) > 220.0f && (pMax.y - pMin.y) > 90.0f) {
-        DrawStarSparkle(dl, ImVec2(pMax.x - 16.0f, pMin.y + 15.0f),
-                        3.5f + 1.5f * hoverT, accentCol, (0.28f + 0.42f * hoverT) * alpha);
+// ==================== SAAS METRIC KPI CARD ====================
+inline void DrawSaasKpiCard(ImDrawList* dl, ImVec2 p0, ImVec2 p1,
+                            const char* label, const char* value, const char* sub,
+                            ImVec4 accent, float progress01, float alpha,
+                            ImFont* boldFont, ImFont* monoFont) {
+    const SaasTheme& th = GetActiveTheme();
+    DrawGlassCard(dl, p0, p1, 12.0f, accent, 0.0f, alpha, false);
+    const float x = p0.x + 16.0f;
+    const float w = (p1.x - p0.x) - 32.0f;
+
+    // Label + status dot
+    dl->AddCircleFilled(ImVec2(x + 4.0f, p0.y + 20.0f), 3.2f, ColAlpha(accent, alpha), 10);
+    if (monoFont) {
+        dl->AddText(monoFont, 11.5f, ImVec2(x + 14.0f, p0.y + 13.0f), ColAlpha(th.textMuted, alpha), label);
+    } else {
+        dl->AddText(ImVec2(x + 14.0f, p0.y + 13.0f), ColAlpha(th.textMuted, alpha), label);
     }
+
+    // Main value
+    if (boldFont) {
+        dl->AddText(boldFont, 22.0f, ImVec2(x, p0.y + 34.0f), ColAlpha(th.textPrimary, alpha), value);
+    } else {
+        dl->AddText(ImVec2(x, p0.y + 34.0f), ColAlpha(th.textPrimary, alpha), value);
+    }
+
+    // Sub caption
+    dl->AddText(nullptr, 12.5f, ImVec2(x, p0.y + 62.0f), ColAlpha(th.textSecondary, 0.92f * alpha), sub);
+
+    // Sleek bottom micro sparkbar
+    if (progress01 >= 0.0f) {
+        float by = p1.y - 13.0f;
+        dl->AddRectFilled(ImVec2(x, by), ImVec2(x + w, by + 4.0f),
+                          ColAlpha(ImVec4(1.0f, 1.0f, 1.0f, 0.08f), alpha), 2.0f);
+        float fillW = w * std::clamp(progress01, 0.02f, 1.0f);
+        dl->AddRectFilled(ImVec2(x, by), ImVec2(x + fillW, by + 4.0f),
+                          ColAlpha(accent, 0.92f * alpha), 2.0f);
+    }
+}
+
+// ==================== SAAS INLINE CATEGORY TAG ====================
+inline float DrawSaasTag(ImDrawList* dl, ImVec2 pos, const char* text, ImVec4 col, float alpha, ImFont* monoFont) {
+    ImVec2 ts = monoFont ? monoFont->CalcTextSizeA(11.0f, 999.0f, 0.0f, text) : ImGui::CalcTextSize(text);
+    float w = ts.x + 14.0f;
+    float h = 20.0f;
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h),
+                      ColAlpha(ImVec4(col.x, col.y, col.z, 0.16f), alpha), 5.0f);
+    dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h),
+                ColAlpha(col, 0.48f * alpha), 5.0f, 0, 1.0f);
+    if (monoFont) {
+        dl->AddText(monoFont, 11.0f, ImVec2(pos.x + 7.0f, pos.y + 4.0f), ColAlpha(col, 0.98f * alpha), text);
+    } else {
+        dl->AddText(ImVec2(pos.x + 7.0f, pos.y + 3.0f), ColAlpha(col, 0.98f * alpha), text);
+    }
+    return w;
 }
 
 // ==================== VECTOR SCENE ART: GTA V (COSMIC STARLIT LOS SANTOS) ====================

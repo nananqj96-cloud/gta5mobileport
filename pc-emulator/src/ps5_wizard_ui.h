@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "saas_theme.h"
 #include "ps5_vault.h"
 #include "ps5_protocol.h"
 #include "ps5_chiaki.h"
@@ -327,10 +328,11 @@ private:
                                         std::min(560.0f, vp->WorkSize.y - 40.0f)),
                                  ImGuiCond_Always);
 
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.028f, 0.032f, 0.078f, 0.97f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.56f, 0.38f, 1.00f, 0.78f));
+        const SaasTheme& th = GetActiveTheme();
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(th.surfaceBase.x, th.surfaceBase.y, th.surfaceBase.z, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.72f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
 
         bool open = wizardOpen_;
         if (ImGui::BeginPopupModal("PS5 Remote Play Setup Wizard##ps5wiz", &open,
@@ -343,7 +345,7 @@ private:
                 "Step 5 of 5 — Stream Quality & Connection Test"
             };
 
-            ImGui::TextColored(ImVec4(0.32f, 0.78f, 1.0f, 1.0f), "%s", kStepTitles[std::clamp(step_ - 1, 0, 4)]);
+            ImGui::TextColored(th.accentSecondary, "%s", kStepTitles[std::clamp(step_ - 1, 0, 4)]);
             ImGui::ProgressBar(static_cast<float>(step_) / 5.0f, ImVec2(-1, 6), "");
             ImGui::Spacing();
             ImGui::Separator();

@@ -154,6 +154,12 @@ inline std::string VkToDisplayName(uint32_t vk) {
 
 struct RealGta6OverlayConfig {
     // -------------------------------------------------------------------------
+    // 0. SaaS UI Theme Selection (0=Nebula Obsidian, 1=Vercel Carbon, 2=Vice Horizon,
+    //    3=Emerald Matrix, 4=Solar Eclipse) — instant live switching!
+    // -------------------------------------------------------------------------
+    int uiTheme = 0;
+
+    // -------------------------------------------------------------------------
     // 1. PC Port Showcase Mode (DISABLED by default as requested!)
     //    When ON, hides PS5 / Remote Play / Chiaki references and presents the
     //    session as a native Grand Theft Auto VI PC Port (RAGE 9 DX12).
@@ -338,6 +344,7 @@ struct RealGta6OverlayConfig {
         std::ofstream f(GetIniPathW().c_str(), std::ios::out | std::ios::trunc);
         if (!f.is_open()) return;
         f << "[RealGTA6Overlay]\n";
+        f << "ui_theme=" << uiTheme << "\n";
         f << "pc_port_showcase=" << (pcPortShowcaseMode ? 1 : 0) << "\n";
         f << "dev_overlay=" << (inWindowDevOverlay ? 1 : 0) << "\n";
         f << "dev_overlay_style=" << devOverlayStyle << "\n";
@@ -410,7 +417,8 @@ struct RealGta6OverlayConfig {
             auto toInt  = [&](int def) { try { return std::stoi(v); } catch (...) { return def; } };
             auto toFlt  = [&](float def) { try { return std::stof(v); } catch (...) { return def; } };
 
-            if (k == "pc_port_showcase") pcPortShowcaseMode = toBool();
+            if (k == "ui_theme") uiTheme = std::clamp(toInt(0), 0, 4);
+            else if (k == "pc_port_showcase") pcPortShowcaseMode = toBool();
             else if (k == "dev_overlay") inWindowDevOverlay = toBool();
             else if (k == "dev_overlay_style") devOverlayStyle = std::clamp(toInt(0), 0, 2);
             else if (k == "dev_overlay_opacity") devOverlayOpacity = std::clamp(toFlt(0.88f), 0.35f, 1.0f);

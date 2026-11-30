@@ -3,6 +3,7 @@
 #ifdef _WIN32
 
 #include "imgui.h"
+#include "saas_theme.h"
 #include "real_gta6_config.h"
 #include "gpu_stream_compositor.h"
 #include "kbm_controller.h"
@@ -369,16 +370,17 @@ public:
             } else {
                 hint = "[U] Controls & FX  |  [F9] Rec  |  [F10] Dev Log  |  [F11] Fullscreen";
             }
+            const SaasTheme& thPill = GetActiveTheme();
             ImVec2 sz = monoFont ? monoFont->CalcTextSizeA(11.5f, 9999.0f, 0.0f, hint.c_str()) : ImGui::CalcTextSize(hint.c_str());
             float pw = std::min(vpW - 24.0f, sz.x + 22.0f);
             float px = vpX + vpW - pw - 12.0f;
             float py = vpY + vpH - 32.0f;
             dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + 23.0f),
-                              ImGui::ColorConvertFloat4ToU32(ImVec4(0.025f, 0.028f, 0.075f, 0.80f)), 11.0f);
+                              ImGui::ColorConvertFloat4ToU32(ImVec4(thPill.bgVoidTop.x, thPill.bgVoidTop.y, thPill.bgVoidTop.z, 0.86f)), 11.0f);
             dl->AddRect(ImVec2(px, py), ImVec2(px + pw, py + 23.0f),
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.38f, 1.0f, 0.48f)), 11.0f);
+                        ImGui::ColorConvertFloat4ToU32(ImVec4(thPill.accentPrimary.x, thPill.accentPrimary.y, thPill.accentPrimary.z, 0.52f)), 11.0f);
             dl->AddText(monoFont, 11.5f, ImVec2(px + 11.0f, py + 5.0f),
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(0.90f, 0.94f, 1.0f, 0.94f)), hint.c_str());
+                        ImGui::ColorConvertFloat4ToU32(thPill.textPrimary), hint.c_str());
         }
 
         dl->PopClipRect();
@@ -416,10 +418,11 @@ public:
             }
         }
 
-        // Cosmic void backdrop veil strictly inside the ViceBox X viewport
+        // Theme-aware backdrop veil strictly inside the ViceBox X viewport
+        const SaasTheme& th = GetActiveTheme();
         ImDrawList* bgDl = ImGui::GetForegroundDrawList();
         bgDl->AddRectFilled(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + vpH),
-                            ImGui::ColorConvertFloat4ToU32(ImVec4(0.012f, 0.014f, 0.042f, 0.50f)));
+                            ImGui::ColorConvertFloat4ToU32(ImVec4(th.bgVoidTop.x, th.bgVoidTop.y, th.bgVoidTop.z, 0.56f)));
 
         const float modalW = std::clamp(vpW - 44.0f, 700.0f, 1000.0f);
         const float modalH = std::clamp(vpH - 38.0f, 460.0f, 660.0f);
@@ -428,36 +431,30 @@ public:
 
         ImGui::SetNextWindowPos(ImVec2(mx, my), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Always);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.028f, 0.032f, 0.078f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.56f, 0.38f, 1.0f, 0.72f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.6f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(th.surfaceBase.x, th.surfaceBase.y, th.surfaceBase.z, 0.97f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.72f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.4f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
         if (ImGui::Begin("##ViceBoxUKeyOverlay", nullptr, flags)) {
-            // Cosmic starlight top header ribbon inside the modal
+            // Sleek SaaS top gradient accent bar
             ImDrawList* mdl = ImGui::GetWindowDrawList();
             mdl->AddRectFilledMultiColor(
-                ImVec2(mx + 14.0f, my + 1.0f), ImVec2(mx + modalW - 14.0f, my + 3.5f),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.36f, 1.0f, 0.95f)),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(0.22f, 0.84f, 1.0f, 0.95f)),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(0.94f, 0.32f, 0.72f, 0.95f)),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(0.56f, 0.36f, 1.0f, 0.95f)));
-            for (int si = 0; si < 16; ++si) {
-                float sx = mx + 24.0f + std::fmod(si * 71.3f, modalW - 48.0f);
-                float sy = my + 10.0f + std::fmod(si * 17.7f, 28.0f);
-                mdl->AddCircleFilled(ImVec2(sx, sy), (si % 3 == 0) ? 1.4f : 0.9f,
-                                     ImGui::ColorConvertFloat4ToU32(ImVec4(0.84f, 0.90f, 1.0f, 0.35f)), 6);
-            }
+                ImVec2(mx + 14.0f, my + 1.0f), ImVec2(mx + modalW - 14.0f, my + 3.0f),
+                ImGui::ColorConvertFloat4ToU32(th.accentPrimary),
+                ImGui::ColorConvertFloat4ToU32(th.accentSecondary),
+                ImGui::ColorConvertFloat4ToU32(th.accentTertiary),
+                ImGui::ColorConvertFloat4ToU32(th.accentPrimary));
 
             // Header row
             ImGui::PushFont(boldFont);
-            ImGui::TextColored(ImVec4(0.76f, 0.86f, 1.0f, 1.0f),
+            ImGui::TextColored(th.textPrimary,
                                cfg.pcPortShowcaseMode
-                                   ? "GTA VI PC PORT  //  COSMIC CONTROL CENTER  [U]"
-                                   : "VICEBOX X COSMIC  //  REAL GTA 6 CONTROL CENTER  [U]");
+                                   ? "GTA VI PC PORT  /  CONTROL CENTER  [U]"
+                                   : "VICEBOX X  /  REAL GTA 6 CONTROL CENTER  [U]");
             ImGui::PopFont();
             ImGui::SameLine(modalW - 148.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.56f, 0.16f, 0.34f, 0.95f));
