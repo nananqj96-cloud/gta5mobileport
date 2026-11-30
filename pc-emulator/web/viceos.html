@@ -602,8 +602,6 @@
     isFoxxyDev: false,
     devGta6Enabled: false,
     devFitAnyExe: false,
-    realGta6Enabled: false,
-    realGta6Ready: false,
     devGta6ExePath: '',
     gta5Url: '/play/?low=0&fps=60&res=1600x900&scale=1.00&shadows=1&fixed=1',
     telemetry: { cpuPct: 0, gpuPct: 0, vramUsedMb: 0, ramUsedGb: 0, ramTotalGb: 16, gpuName: 'Direct3D GPU' },
@@ -624,7 +622,6 @@
   };
 
   function isMounted(gameId) {
-    if (gameId === 'gta6' && st.isFoxxyDev && st.realGta6Enabled) return true;
     if (st.emulatedGame === 'all') return gameId === 'gta5' || gameId === 'gta6';
     return gameId === st.emulatedGame;
   }
@@ -745,11 +742,6 @@
   }
 
   async function launchGta6(alsoOpenGta5) {
-    if (st.isFoxxyDev && st.realGta6Enabled) {
-      showToast('Starting GTA VI Intro & Connecting Your PS5 (chiaki-ng)...', '#0070d1');
-      setTimeout(() => { window.location.href = '/gta6/boot?mode=realgta6&vbx_from=viceos'; }, 260);
-      return;
-    }
     const hasCustom = st.isFoxxyDev && st.devGta6Enabled && !!st.devGta6ExePath;
     if (hasCustom && st.devFitAnyExe) {
       showToast('Starting GTA VI Intro & Embedding .EXE inside ViceBox X...', '#F04A98');
@@ -1551,8 +1543,6 @@
         st.isFoxxyDev = !!s.isFoxxyDev;
         st.devGta6Enabled = !!s.devGta6Enabled;
         st.devFitAnyExe = !!(s.devFitAnyExe || s.fitanyexe);
-        st.realGta6Enabled = !!s.realGta6Enabled;
-        st.realGta6Ready = !!s.realGta6Ready;
         st.devGta6ExePath = s.devGta6ExePath || '';
       }
     } catch (e) {}

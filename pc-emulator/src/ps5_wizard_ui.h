@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -30,134 +31,352 @@
 
 namespace vicebox {
 
+/**
+ * Interactive Guided PS5 Setup Wizard + Inline Async Helper for the dedicated "Real GTA 6" Tab.
+ *
+ *   Step 1: Download & SHA-256 Verify Official Unmodified chiaki-ng v1.10.1
+ *   Step 2: Discover PS5 on Home Network (UDP 9302) or Enter Manual IP
+ *   Step 3: Base64 PSN Account ID (never asks for PSN password)
+ *   Step 4: Pair PS5 with 8-Digit Link Device PIN & Encrypt with Windows DPAPI
+ *   Step 5: Stream Quality & Connection Test
+ *
+ * Also exposes shared thread-safe async operations (download, LAN scan, IP probe, pair, test)
+ * so the dedicated Real GTA 6 tab can run everything inline without needing to open a popup.
+ */
 class Ps5WizardUi {
 public:
     Ps5WizardUi() = default;
-    ~Ps5WizardUi() { JoinBackgroundTask(); }
+    ~Ps5WizardUi() { JoinBgTask(); }
+
+    void SyncFromCreds(const Ps5Credentials& existingCreds) {
+        if (!existingCreds.ps5Ip.empty() && ipBuf_[0] == '\0') {
+            std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", existingCreds.ps5Ip.c_str());
+        }
+        if (!existingCreds.psnAccountIdB64.empty() && accountIdBuf_[0] == '\0') {
+            std::snprintf(accountIdBuf_, sizeof(accountIdBuf_), "%s", existingCreds.psnAccountIdB64.c_str());
+        }
+        if (!existingCreds.serverNickname.empty() && selectedNickname_.empty()) {
+            selectedNickname_ = existingCreds.serverNickname;
+        }
+        pairedSuccess_ = existingCreds.IsComplete();
+    }
 
     void OpenWizard(const RealGta6Settings& currentSettings, const Ps5Credentials& existingCreds) {
         wizardOpen_ = true;
         step_ = 1;
         settings_ = currentSettings;
-        if (existingCreds.IsComplete()) {
-            std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", existingCreds.ps5Ip.c_str());
-            std::snprintf(accountIdBuf_, sizeof(accountIdBuf_), "%s", existingCreds.psnAccountIdB64.c_str());
-            selectedNickname_ = existingCreds.serverNickname;
-            pairedSuccess_ = true;
-            pairStatusMsg_ = "Currently paired with " + existingCreds.serverNickname + " (" + existingCreds.ps5Ip + "). You can re-pair anytime.";
-        } else {
-            pairedSuccess_ = false;
+        std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", existingCreds.ps5Ip.c_str());
+        std::snprintf(accountIdBuf_, sizeof(accountIdBuf_), "%s", existingCreds.psnAccountIdB64.c_str());
+        SecureZeroMemory(pinBuf_, sizeof(pinBuf_));
+        selectedNickname_ = existingCreds.serverNickname;
+        pairedSuccess_ = existingCreds.IsComplete();
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            scanError_.clear();
             pairStatusMsg_.clear();
+            pairErrMsg_.clear();
+            testSummary_.clear();
+            downloadErr_.clear();
         }
-        pinBuf_[0] = '\0';
-        scanError_.clear();
-        testSummary_.clear();
-        testPassed_ = false;
-        downloadMsg_.clear();
-        downloadErr_.clear();
-    }
-
-    void OpenScriptEditor(const RealGta6Settings& currentSettings) {
-        scriptEditorOpen_ = true;
-        std::string s = currentSettings.launchScript.empty()
-            ? DefaultRealGta6LaunchScript()
-            : currentSettings.launchScript;
-        std::snprintf(scriptBuf_, sizeof(scriptBuf_), "%s", s.c_str());
-        verifyMaxTries_ = std::clamp(currentSettings.verifyMaxTries, 1, 15);
-        tileCaptureMsg_.clear();
     }
 
     bool IsAnyModalOpen() const {
-        return wizardOpen_ || scriptEditorOpen_;
+        return wizardOpen_;
     }
 
     void JoinBackgroundTask() {
+        JoinBgTask();
+    }
+
+    // ---- Shared Inline Async Helpers for the Dedicated "Real GTA 6" Tab ----
+    bool IsBusy() const { return busy_.load(); }
+    char* IpBuf() { return ipBuf_; }
+    size_t IpBufSize() const { return sizeof(ipBuf_); }
+    char* AccountIdBuf() { return accountIdBuf_; }
+    size_t AccountIdBufSize() const { return sizeof(accountIdBuf_); }
+    char* PinBuf() { return pinBuf_; }
+    size_t PinBufSize() const { return sizeof(pinBuf_); }
+
+    void StartDownloadChiaki(const std::function<void(const std::string&)>& onLog) {
+        LaunchBgTask([this, onLog]() {
+            std::wstring exeW;
+            std::string err;
+            bool ok = RealGta6Controller::EnsureChiakiInstalled(
+                [this](float f, const std::string& msg) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    downloadProg_ = f;
+                    downloadMsg_ = msg;
+                },
+                exeW, err, &cancelTask_);
+            std::lock_guard<std::mutex> lk(mu_);
+            if (ok) {
+                downloadProg_ = 1.0f;
+                downloadMsg_ = "Official chiaki-ng v1.10.1 verified (SHA-256 OK) and ready!";
+                downloadErr_.clear();
+                if (onLog) onLog("[REALGTA6] Downloaded and SHA-256 verified official chiaki-ng v1.10.1.");
+            } else {
+                downloadErr_ = err;
+            }
+        });
+    }
+
+    void StartLanScan(const std::function<void(const std::string&)>& onLog) {
+        LaunchBgTask([this, onLog]() {
+            auto found = ps5_proto::DiscoverPs5OnLan(2200);
+            std::lock_guard<std::mutex> lk(mu_);
+            discoveredHosts_ = found;
+            if (found.empty()) {
+                scanError_ = "No PS5 answered LAN broadcast (UDP 9302). Check both devices are on the same network with Remote Play ON, or type your PS5 IP manually.";
+            } else {
+                scanError_.clear();
+                if (ipBuf_[0] == '\0') {
+                    std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", found[0].ip.c_str());
+                    selectedNickname_ = found[0].hostName;
+                }
+            }
+            if (onLog) onLog("[REALGTA6] LAN scan found " + std::to_string(found.size()) + " PS5 console(s).");
+        });
+    }
+
+    void StartVerifyIp(const std::string& ipCopy) {
+        LaunchBgTask([this, ipCopy]() {
+            Ps5DiscoveredHost h{};
+            std::string err;
+            bool ok = ps5_proto::ProbePs5Host(ipCopy, h, err, 2000);
+            std::lock_guard<std::mutex> lk(mu_);
+            if (ok) {
+                selectedNickname_ = h.hostName;
+                scanError_.clear();
+                discoveredHosts_.clear();
+                discoveredHosts_.push_back(h);
+            } else {
+                scanError_ = err;
+            }
+        });
+    }
+
+    void StartPairPs5(RealGta6Controller& ctrl, uint32_t parsedPin,
+                      const std::function<void(const std::string&)>& onLog) {
+        std::string ipStr(ipBuf_);
+        std::string acctStr(accountIdBuf_);
+        SecureZeroMemory(pinBuf_, sizeof(pinBuf_));
+
+        LaunchBgTask([this, &ctrl, ipStr, acctStr, parsedPin, onLog]() mutable {
+            std::array<uint8_t, 8> acctBytes{};
+            std::string normB64, acctErr;
+            if (!ps5_codec::ValidatePsnAccountId(acctStr, acctBytes, normB64, acctErr)) {
+                std::lock_guard<std::mutex> lk(mu_);
+                pairErrMsg_ = acctErr;
+                return;
+            }
+
+            Ps5Credentials newCreds{};
+            std::string regErr;
+            bool ok = ps5_proto::RegisterPs5Host(ipStr, acctBytes, parsedPin, newCreds, regErr);
+            parsedPin = 0;
+            SecureZeroMemory(acctBytes.data(), acctBytes.size());
+
+            if (ok) {
+                newCreds.psnAccountIdB64 = normB64;
+                std::string saveErr;
+                if (Ps5CredentialVault::Save(newCreds, saveErr)) {
+                    ctrl.SetCredsInMemory(newCreds);
+                    std::lock_guard<std::mutex> lk(mu_);
+                    pairedSuccess_ = true;
+                    selectedNickname_ = newCreds.serverNickname;
+                    pairStatusMsg_ = "LINKED! Paired with " + newCreds.serverNickname +
+                                     " (" + newCreds.ps5Ip + ") and encrypted with Windows DPAPI.";
+                    pairErrMsg_.clear();
+                    if (onLog) onLog("[REALGTA6] Paired PS5 (" + newCreds.serverNickname + ") and saved DPAPI encrypted vault.");
+                } else {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    pairErrMsg_ = "Paired with PS5, but failed encrypting vault: " + saveErr;
+                }
+            } else {
+                std::lock_guard<std::mutex> lk(mu_);
+                pairErrMsg_ = regErr;
+            }
+            newCreds.SecureWipe();
+        });
+    }
+
+    void StartConnectionTest(RealGta6Controller& ctrl, const std::function<void(const std::string&)>& onLog) {
+        LaunchBgTask([this, &ctrl, onLog]() {
+            std::string report;
+            bool allOk = true;
+
+            if (!RealGta6Controller::FindChiakiExePathW().empty()) {
+                report += "[PASS] Official chiaki-ng v1.10.1 installed & SHA-256 verified.\n";
+            } else {
+                report += "[INFO] chiaki-ng not downloaded yet (auto-downloads on first Connect).\n";
+            }
+
+            Ps5Credentials c = ctrl.GetCredsCopy();
+            if (!c.IsComplete()) {
+                report += "[FAIL] No paired PS5 in Windows DPAPI vault yet.\n";
+                allOk = false;
+            } else {
+                report += "[PASS] Encrypted DPAPI vault loaded for " + c.serverNickname + " (" + c.ps5Ip + ").\n";
+                Ps5DiscoveredHost h{};
+                std::string pe;
+                if (ps5_proto::ProbePs5Host(c.ps5Ip, h, pe, 2200)) {
+                    const char* st = (h.state == Ps5PowerState::Ready) ? "Awake"
+                                   : (h.state == Ps5PowerState::Standby) ? "Rest Mode" : "Unknown";
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf),
+                                  "[PASS] PS5 answered LAN probe: %s | State: %s | Ping: %.1f ms\n",
+                                  h.hostName.c_str(), st, h.rttMs);
+                    report += buf;
+                    if (!h.runningAppName.empty()) {
+                        report += "[INFO] Active PS5 Title: " + h.runningAppName + "\n";
+                    }
+                } else {
+                    report += "[FAIL] " + pe + "\n";
+                    allOk = false;
+                }
+            }
+            c.SecureWipe();
+
+            std::lock_guard<std::mutex> lk(mu_);
+            testSummary_ = report;
+            testPassed_ = allOk;
+            if (onLog) onLog(std::string("[REALGTA6] Connection test ") + (allOk ? "PASSED." : "FAILED."));
+        });
+    }
+
+    struct InlineUiSnapshot {
+        std::vector<Ps5DiscoveredHost> hosts;
+        std::string scanError;
+        std::string pairStatus;
+        std::string pairErr;
+        std::string testSummary;
+        bool testPassed = false;
+        float downloadProg = 0.0f;
+        std::string downloadMsg;
+        std::string downloadErr;
+    };
+
+    InlineUiSnapshot GetInlineSnapshot() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        InlineUiSnapshot s;
+        s.hosts = discoveredHosts_;
+        s.scanError = scanError_;
+        s.pairStatus = pairStatusMsg_;
+        s.pairErr = pairErrMsg_;
+        s.testSummary = testSummary_;
+        s.testPassed = testPassed_;
+        s.downloadProg = downloadProg_;
+        s.downloadMsg = downloadMsg_;
+        s.downloadErr = downloadErr_;
+        return s;
+    }
+
+    void ClearMessagesAfterForget() {
+        std::lock_guard<std::mutex> lk(mu_);
+        pairedSuccess_ = false;
+        selectedNickname_.clear();
+        pairStatusMsg_.clear();
+        pairErrMsg_.clear();
+        testSummary_.clear();
+        ipBuf_[0] = '\0';
+        accountIdBuf_[0] = '\0';
+        SecureZeroMemory(pinBuf_, sizeof(pinBuf_));
+    }
+
+    /**
+     * Renders the optional 5-Step Guided PS5 Setup Wizard popup.
+     */
+    void Render(RealGta6Controller& ctrl,
+                const std::function<void(const RealGta6Settings&)>& onApplySettings,
+                const std::function<void(const std::string&)>& onLog) {
+        if (wizardOpen_) {
+            ImGui::OpenPopup("PS5 Remote Play Setup Wizard##ps5wiz");
+        }
+        RenderWizardModal(ctrl, onApplySettings, onLog);
+    }
+
+private:
+    void JoinBgTask() {
         cancelTask_.store(true);
-        if (bgThread_.joinable()) bgThread_.join();
+        if (bgThread_.joinable()) {
+            bgThread_.join();
+        }
         busy_.store(false);
         cancelTask_.store(false);
     }
 
-    /**
-     * Renders the 7-Step Beginner Setup Wizard modal.
-     * Calls onWizardFinished(settings, enableRealGta6Now) when Step 7 completes.
-     */
-    void RenderWizardModal(
-        RealGta6Controller& ctrl,
-        const std::function<void(const RealGta6Settings&, bool)>& onSettingsUpdated,
-        const std::function<void(const std::string&)>& onLog) {
-        if (!wizardOpen_) return;
+    void LaunchBgTask(std::function<void()> fn) {
+        if (busy_.load()) return;
+        if (bgThread_.joinable()) bgThread_.join();
+        cancelTask_.store(false);
+        busy_.store(true);
+        bgThread_ = std::thread([this, f = std::move(fn)]() {
+            f();
+            busy_.store(false);
+        });
+    }
 
-        ImGui::SetNextWindowSize(ImVec2(760, 565), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.08f, 0.13f, 0.98f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.56f, 0.96f, 0.72f));
+    void RenderWizardModal(RealGta6Controller& ctrl,
+                           const std::function<void(const RealGta6Settings&)>& onApplySettings,
+                           const std::function<void(const std::string&)>& onLog) {
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+                                       vp->WorkPos.y + vp->WorkSize.y * 0.5f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(760.0f, vp->WorkSize.x - 40.0f),
+                                        std::min(560.0f, vp->WorkSize.y - 40.0f)),
+                                 ImGuiCond_Always);
+
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.055f, 0.075f, 0.125f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.54f, 0.98f, 0.72f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24, 20));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22, 18));
 
-        bool keepOpen = wizardOpen_;
-        if (ImGui::Begin("PS5 Remote Play Setup Wizard — real gta 6 (chiaki-ng)##ps5wiz",
-                         &keepOpen, ImGuiWindowFlags_NoCollapse)) {
-
-            // Step header bar (1..7)
-            static const char* kStepTitles[7] = {
-                "1. Prepare PS5",
-                "2. Find PS5",
-                "3. PSN Account ID",
-                "4. Pair (PIN)",
-                "5. Stream Quality",
-                "6. Test Link",
-                "7. Finish"
+        bool open = wizardOpen_;
+        if (ImGui::BeginPopupModal("PS5 Remote Play Setup Wizard##ps5wiz", &open,
+                                   ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
+            static const char* kStepTitles[5] = {
+                "Step 1 of 5 — Download Official chiaki-ng Engine",
+                "Step 2 of 5 — Find Your PS5 on Home Network",
+                "Step 3 of 5 — Enter Your PSN Account ID",
+                "Step 4 of 5 — Pair Your PS5 with 8-Digit PIN",
+                "Step 5 of 5 — Stream Quality & Connection Test"
             };
-            ImGui::TextColored(ImVec4(0.42f, 0.80f, 1.0f, 1.0f),
-                               "STEP %d OF 7  —  %s", step_, kStepTitles[step_ - 1]);
-            ImGui::SameLine(ImGui::GetWindowWidth() - 230.0f);
-            ImGui::TextColored(ImVec4(0.56f, 0.95f, 0.72f, 1.0f), "Local LAN Only | DPAPI Encrypted");
 
-            // Progress bar
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.18f, 0.62f, 0.98f, 1.0f));
-            ImGui::ProgressBar(static_cast<float>(step_) / 7.0f, ImVec2(-1, 7), "");
-            ImGui::PopStyleColor();
+            ImGui::TextColored(ImVec4(0.32f, 0.78f, 1.0f, 1.0f), "%s", kStepTitles[std::clamp(step_ - 1, 0, 4)]);
+            ImGui::ProgressBar(static_cast<float>(step_) / 5.0f, ImVec2(-1, 6), "");
             ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
 
-            // Main scrollable step body
-            ImGui::BeginChild("wiz_body", ImVec2(0, -54), false);
-
+            ImGui::BeginChild("wiz_body", ImVec2(0, -56), false);
             switch (step_) {
-                case 1: RenderStep1Prepare(ctrl, onLog); break;
+                case 1: RenderStep1Chiaki(onLog); break;
                 case 2: RenderStep2FindPs5(onLog); break;
                 case 3: RenderStep3AccountId(); break;
                 case 4: RenderStep4PairPin(ctrl, onLog); break;
-                case 5: RenderStep5Quality(onSettingsUpdated); break;
-                case 6: RenderStep6Test(ctrl, onLog); break;
-                case 7: RenderStep7Finish(ctrl, onSettingsUpdated); break;
-                default: step_ = 1; break;
+                case 5: RenderStep5QualityAndTest(ctrl, onLog); break;
             }
-
             ImGui::EndChild();
+
             ImGui::Separator();
             ImGui::Spacing();
 
-            // Footer navigation buttons
-            bool isBusy = busy_.load();
+            ImGui::BeginDisabled(busy_.load());
             if (step_ > 1) {
-                ImGui::BeginDisabled(isBusy);
-                if (ImGui::Button("< Back", ImVec2(110, 32))) {
+                if (ImGui::Button("<< Back", ImVec2(110, 32))) {
                     --step_;
                 }
-                ImGui::EndDisabled();
                 ImGui::SameLine();
             }
-
-            if (ImGui::Button("Close", ImVec2(90, 32))) {
-                keepOpen = false;
+            if (ImGui::Button("Close", ImVec2(95, 32))) {
+                wizardOpen_ = false;
+                ImGui::CloseCurrentPopup();
             }
 
-            ImGui::SameLine(ImGui::GetWindowWidth() - 240.0f);
-            if (step_ < 7) {
-                bool canNext = !isBusy;
+            float rightX = ImGui::GetWindowContentRegionMax().x;
+            if (step_ < 5) {
+                bool canNext = true;
                 if (step_ == 2 && std::strlen(ipBuf_) < 7) canNext = false;
                 if (step_ == 3) {
                     std::array<uint8_t, 8> acctBytes{};
@@ -166,298 +385,101 @@ public:
                 }
                 if (step_ == 4 && !pairedSuccess_ && !ctrl.HasRegisteredPs5()) canNext = false;
 
+                ImGui::SameLine(rightX - 135.0f);
                 ImGui::BeginDisabled(!canNext);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.48f, 0.88f, 1.0f));
-                if (ImGui::Button("Next Step >", ImVec2(210, 32))) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.48f, 0.92f, 1.0f));
+                if (ImGui::Button("Next >>", ImVec2(135, 32))) {
                     ++step_;
                 }
                 ImGui::PopStyleColor();
                 ImGui::EndDisabled();
             } else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.66f, 0.36f, 1.0f));
-                if (ImGui::Button("Enable 'real gta 6' & Finish", ImVec2(215, 32))) {
-                    if (onSettingsUpdated) onSettingsUpdated(settings_, true);
-                    keepOpen = false;
+                ImGui::SameLine(rightX - 180.0f);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.64f, 0.36f, 1.0f));
+                if (ImGui::Button("Save & Finish", ImVec2(180, 32))) {
+                    if (onApplySettings) onApplySettings(settings_);
+                    wizardOpen_ = false;
+                    ImGui::CloseCurrentPopup();
                 }
                 ImGui::PopStyleColor();
             }
+            ImGui::EndDisabled();
+
+            ImGui::EndPopup();
         }
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
+        if (!open) wizardOpen_ = false;
 
-        if (!keepOpen) {
-            wizardOpen_ = false;
-        }
-    }
-
-    /**
-     * Renders the Editable GTA 6 Auto-Launch Script modal.
-     */
-    void RenderScriptEditorModal(
-        RealGta6Controller& ctrl,
-        RealGta6Settings& liveSettings,
-        const std::function<void(const RealGta6Settings&)>& onSave) {
-        if (!scriptEditorOpen_) return;
-
-        ImGui::SetNextWindowSize(ImVec2(660, 480), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.08f, 0.13f, 0.98f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.75f, 0.35f, 0.95f, 0.72f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20, 16));
-
-        bool keepOpen = scriptEditorOpen_;
-        if (ImGui::Begin("Editable PS5 GTA 6 Launch Script & Tile Verifier##gta6script",
-                         &keepOpen, ImGuiWindowFlags_NoCollapse)) {
-            ImGui::TextColored(ImVec4(0.86f, 0.58f, 1.0f, 1.0f),
-                               "AUTOMATIC GTA 6 LAUNCH SEQUENCE (RUNS HIDDEN BEHIND INTRO)");
-            ImGui::TextWrapped(
-                "Customize the controller steps and delays ViceBox X executes after connecting to your PS5. "
-                "Supported commands: WAIT <ms>, KEY <PS|CROSS|CIRCLE|SQUARE|TRIANGLE|LEFT|RIGHT|UP|DOWN|OPTIONS>, "
-                "VERIFY_GTA6_TILE <max_tries>, WAIT_SPLASH <timeout_ms>, REVEAL.");
-            ImGui::Spacing();
-
-            ImGui::InputTextMultiline("##gta6_script_box", scriptBuf_, sizeof(scriptBuf_),
-                                      ImVec2(-1, 210), ImGuiInputTextFlags_AllowTabInput);
-
-            ImGui::Spacing();
-            ImGui::SetNextItemWidth(220);
-            ImGui::SliderInt("Default Tile Verification Retries", &verifyMaxTries_, 1, 12, "%d tries");
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            // Optional exact reference tile capture for ultra-accurate template matching
-            bool hasTpl = RealGta6Controller::HasTileTemplate();
-            ImGui::TextColored(hasTpl ? ImVec4(0.40f, 0.95f, 0.65f, 1.0f) : ImVec4(0.75f, 0.80f, 0.90f, 1.0f),
-                               "GTA 6 Tile Reference Template: %s",
-                               hasTpl ? "SAVED (Exact Template Matching Active)"
-                                      : "Not Captured (Using Built-in GTA VI Visual Signature)");
-
-            if (ImGui::Button("Capture GTA 6 Reference Tile (While Streaming)", ImVec2(320, 28))) {
-                ctrl.CaptureGta6TileTemplate(tileCaptureMsg_);
-            }
-            if (hasTpl) {
-                ImGui::SameLine();
-                if (ImGui::Button("Clear Reference", ImVec2(130, 28))) {
-                    DeleteFileW(RealGta6Controller::GetTileTemplatePathW().c_str());
-                    tileCaptureMsg_ = "Cleared saved tile template; reverted to built-in GTA VI signature.";
-                }
-            }
-            if (!tileCaptureMsg_.empty()) {
-                ImGui::TextWrapped("%s", tileCaptureMsg_.c_str());
-            }
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            if (ImGui::Button("Reset Default Script", ImVec2(160, 30))) {
-                std::string d = DefaultRealGta6LaunchScript();
-                std::snprintf(scriptBuf_, sizeof(scriptBuf_), "%s", d.c_str());
-                verifyMaxTries_ = 5;
-            }
-            ImGui::SameLine(ImGui::GetWindowWidth() - 220.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.64f, 0.36f, 1.0f));
-            if (ImGui::Button("Save Launch Script", ImVec2(195, 30))) {
-                liveSettings.launchScript = scriptBuf_;
-                liveSettings.verifyMaxTries = verifyMaxTries_;
-                if (onSave) onSave(liveSettings);
-                keepOpen = false;
-            }
-            ImGui::PopStyleColor();
-        }
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
-
-        if (!keepOpen) scriptEditorOpen_ = false;
-    }
-
-    /**
-     * Renders the compact live PS5 stream telemetry overlay HUD (latency, bitrate, FPS, packet loss)
-     * in the top-right corner when streaming real gta 6 and showStreamStats is enabled.
-     */
-    static void RenderStreamStatsHud(const Ps5StreamStats& st, float topOffsetPx,
-                                     const std::function<void()>& onCaptureTile,
-                                     const std::function<void()>& onDisconnect) {
-        ImGuiIO& io = ImGui::GetIO();
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, topOffsetPx + 10.0f),
-                                ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.07f, 0.12f, 0.84f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.22f, 0.68f, 1.0f, 0.62f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 8));
-
-        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                                 ImGuiWindowFlags_NoNav;
-        if (ImGui::Begin("##ps5_stream_stats_hud", nullptr, flags)) {
-            ImVec4 latCol = (st.latencyMs <= 12.0) ? ImVec4(0.35f, 0.96f, 0.62f, 1.0f)
-                          : (st.latencyMs <= 28.0) ? ImVec4(1.0f, 0.82f, 0.30f, 1.0f)
-                                                   : ImVec4(1.0f, 0.42f, 0.42f, 1.0f);
-
-            ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "PS5 LIVE STREAM");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s | %s", st.resLabel.c_str(), st.codecLabel.c_str());
-
-            ImGui::TextColored(latCol, "Latency: %.1f ms", st.latencyMs);
-            ImGui::SameLine();
-            ImGui::Text(" | %.1f Mbps | %.0f FPS | Loss: %.1f%%",
-                        st.bitrateMbps, st.fps, st.packetLossPct);
-
-            if (!st.runningApp.empty()) {
-                ImGui::TextColored(ImVec4(0.75f, 0.88f, 1.0f, 0.90f), "Running: %s", st.runningApp.c_str());
-            }
-
-            if (ImGui::SmallButton("Capture GTA 6 Tile")) {
-                if (onCaptureTile) onCaptureTile();
-            }
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.16f, 0.22f, 0.90f));
-            if (ImGui::SmallButton("Disconnect PS5")) {
-                if (onDisconnect) onDisconnect();
-            }
-            ImGui::PopStyleColor();
-        }
-        ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(2);
     }
 
-private:
-    void LaunchBgTask(std::function<void()> fn) {
-        JoinBackgroundTask();
-        busy_.store(true);
-        cancelTask_.store(false);
-        bgThread_ = std::thread([this, f = std::move(fn)]() {
-            f();
-            busy_.store(false);
-        });
-    }
-
-    void RenderStep1Prepare(RealGta6Controller&, const std::function<void(const std::string&)>& onLog) {
+    void RenderStep1Chiaki(const std::function<void(const std::string&)>& onLog) {
         ImGui::TextWrapped(
-            "Welcome! This wizard connects ViceBox X to YOUR own PlayStation 5 on your home network using "
-            "official unmodified chiaki-ng v1.10.1 (downloaded directly from GitHub Releases with SHA-256 verification). "
-            "No PSN password is ever entered or stored.");
+            "Real GTA 6 streams your actual PS5 screen directly inside the ViceBox X window using the "
+            "official unmodified open-source chiaki-ng v1.10.1 engine (OpenGL in-window mode — zero fake intro, zero fake UI).");
         ImGui::Spacing();
-
-        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.32f, 1.0f), "Quick PS5 Checklist (check off as you verify on your TV):");
-        ImGui::Checkbox("1. My PS5 and this PC are connected to the same home router (Ethernet recommended)", &chkSameLan_);
-        ImGui::Checkbox("2. On PS5: Settings > System > Remote Play > Enable Remote Play = ON", &chkEnableRp_);
-        ImGui::Checkbox("3. On PS5: Power Saving > Rest Mode > Stay Connected + Turn On PS5 from Network = ON", &chkRestMode_);
-        ImGui::Checkbox("4. Tip: Grand Theft Auto VI is placed at the start of my PS5 Home row (played recently)", &chkGtaFirst_);
-
+        ImGui::BulletText("PS5 Checklist: Make sure Settings > System > Remote Play > Enable Remote Play is ON.");
+        ImGui::BulletText("Rest Mode Wake: Settings > System > Power Saving > Features Available in Rest Mode > Enable Turning On PS5 from Network.");
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        bool chiakiReady = !RealGta6Controller::FindChiakiExePathW().empty();
-        ImGui::TextColored(chiakiReady ? ImVec4(0.36f, 0.96f, 0.62f, 1.0f) : ImVec4(1.0f, 0.80f, 0.35f, 1.0f),
-                           "Official chiaki-ng v1.10.1 Status: %s",
-                           chiakiReady ? "INSTALLED & READY" : "NOT DOWNLOADED YET (Auto-installs in 1 click)");
-        ImGui::TextDisabled("Pinned Official SHA-256: %s...", std::string(kChiakiReleaseSha256).substr(0, 28).c_str());
-
-        if (!chiakiReady) {
+        bool installed = !RealGta6Controller::FindChiakiExePathW().empty();
+        if (installed) {
+            ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.62f, 1.0f),
+                               "[READY] Official chiaki-ng v1.10.1 is installed and SHA-256 verified!");
+        } else {
+            ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.36f, 1.0f),
+                               "Official chiaki-ng v1.10.1 (~113 MB) is not downloaded yet.");
+            ImGui::Spacing();
             ImGui::BeginDisabled(busy_.load());
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.52f, 0.92f, 1.0f));
-            if (ImGui::Button("Download & Verify Official chiaki-ng v1.10.1 (~113 MB)", ImVec2(410, 32))) {
-                LaunchBgTask([this, onLog]() {
-                    std::wstring exeOut;
-                    std::string errOut;
-                    bool ok = RealGta6Controller::EnsureChiakiInstalled(
-                        [this](float p, const std::string& m) {
-                            std::lock_guard<std::mutex> lk(mu_);
-                            downloadProg_ = p;
-                            downloadMsg_ = m;
-                            downloadErr_.clear();
-                        },
-                        exeOut, errOut, &cancelTask_);
-                    std::lock_guard<std::mutex> lk(mu_);
-                    if (ok) {
-                        downloadProg_ = 1.0f;
-                        downloadMsg_ = "Verified SHA-256 & installed official chiaki-ng v1.10.1!";
-                        downloadErr_.clear();
-                        if (onLog) onLog("[REALGTA6] Installed & SHA-256 verified official chiaki-ng v1.10.1.");
-                    } else {
-                        downloadErr_ = errOut;
-                    }
-                });
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.50f, 0.94f, 1.0f));
+            if (ImGui::Button(busy_.load() ? "Downloading & Verifying..." : "Download Official chiaki-ng v1.10.1 Now", ImVec2(340, 34))) {
+                StartDownloadChiaki(onLog);
             }
             ImGui::PopStyleColor();
             ImGui::EndDisabled();
         }
 
-        std::string dm, de;
-        float dp = 0.0f;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            dm = downloadMsg_;
-            de = downloadErr_;
-            dp = downloadProg_;
+        auto snap = GetInlineSnapshot();
+        if (busy_.load() || snap.downloadProg > 0.0f) {
+            ImGui::Spacing();
+            ImGui::ProgressBar(snap.downloadProg, ImVec2(-1, 18), snap.downloadMsg.c_str());
         }
-        if (busy_.load() && dp > 0.0f) {
-            ImGui::ProgressBar(dp, ImVec2(-1, 16));
+        if (!snap.downloadErr.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", snap.downloadErr.c_str());
         }
-        if (!dm.empty()) ImGui::TextColored(ImVec4(0.55f, 0.90f, 1.0f, 1.0f), "%s", dm.c_str());
-        if (!de.empty()) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", de.c_str());
     }
 
     void RenderStep2FindPs5(const std::function<void(const std::string&)>& onLog) {
         ImGui::TextWrapped(
-            "Click 'Scan Home Network' to find your PS5 automatically over UDP 9302, or type your PS5's IP address "
-            "(found on PS5 under Settings > Network > Connection Status > View Connection Status > IPv4 Address).");
+            "Make sure your PS5 is turned ON (or in Rest Mode) on the same Wi-Fi/Ethernet network as this PC.");
         ImGui::Spacing();
 
         ImGui::BeginDisabled(busy_.load());
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.56f, 0.92f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.50f, 0.94f, 1.0f));
         if (ImGui::Button(busy_.load() ? "Scanning Home Network..." : "Scan Home Network for PS5", ImVec2(250, 32))) {
-            LaunchBgTask([this, onLog]() {
-                auto found = ps5_proto::DiscoverPs5OnLan(2200);
-                std::lock_guard<std::mutex> lk(mu_);
-                discoveredHosts_ = found;
-                if (found.empty()) {
-                    scanError_ = "No PS5 answered LAN broadcast on UDP 9302. Make sure your PS5 is on the same Wi-Fi/Ethernet network (and Remote Play is ON), or enter your PS5 IP manually below.";
-                } else {
-                    scanError_.clear();
-                    if (ipBuf_[0] == '\0') {
-                        std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", found[0].ip.c_str());
-                        selectedNickname_ = found[0].hostName;
-                    }
-                }
-                if (onLog) onLog("[REALGTA6] LAN scan found " + std::to_string(found.size()) + " PS5 console(s).");
-            });
+            StartLanScan(onLog);
         }
         ImGui::PopStyleColor();
         ImGui::EndDisabled();
 
-        std::vector<Ps5DiscoveredHost> hostsCopy;
-        std::string errCopy;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            hostsCopy = discoveredHosts_;
-            errCopy = scanError_;
-        }
-
-        if (!hostsCopy.empty()) {
+        auto snap = GetInlineSnapshot();
+        if (!snap.hosts.empty()) {
             ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.40f, 0.96f, 0.65f, 1.0f), "Discovered PS5 Consoles (click to select):");
-            for (size_t i = 0; i < hostsCopy.size(); ++i) {
-                const auto& h = hostsCopy[i];
+            for (size_t i = 0; i < snap.hosts.size(); ++i) {
+                const auto& h = snap.hosts[i];
                 const char* stStr = (h.state == Ps5PowerState::Ready) ? "Awake"
                                   : (h.state == Ps5PowerState::Standby) ? "Rest Mode" : "Unknown";
                 char label[256];
-                std::snprintf(label, sizeof(label), "%s  (%s)  —  %s  |  %.1f ms##ps5h%zu",
+                std::snprintf(label, sizeof(label), "%s  (%s)  -  %s  |  %.1f ms##wizh%zu",
                               h.hostName.c_str(), h.ip.c_str(), stStr, h.rttMs, i);
                 bool sel = (std::string(ipBuf_) == h.ip);
                 if (ImGui::Selectable(label, sel, 0, ImVec2(0, 26))) {
                     std::snprintf(ipBuf_, sizeof(ipBuf_), "%s", h.ip.c_str());
                     selectedNickname_ = h.hostName;
-                    std::lock_guard<std::mutex> lk(mu_);
-                    scanError_.clear();
                 }
             }
         }
@@ -465,40 +487,25 @@ private:
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-
-        ImGui::Text("PS5 Local IP Address (Auto-filled or Manual):");
+        ImGui::Text("PS5 Local IP Address:");
         ImGui::SetNextItemWidth(260);
-        ImGui::InputText("##ps5_manual_ip", ipBuf_, sizeof(ipBuf_));
+        ImGui::InputText("##wiz_ip", ipBuf_, sizeof(ipBuf_));
         ImGui::SameLine();
         ImGui::BeginDisabled(busy_.load() || std::strlen(ipBuf_) < 7);
         if (ImGui::Button("Verify IP", ImVec2(120, 26))) {
-            std::string ipCopy(ipBuf_);
-            LaunchBgTask([this, ipCopy]() {
-                Ps5DiscoveredHost h{};
-                std::string err;
-                bool ok = ps5_proto::ProbePs5Host(ipCopy, h, err, 2000);
-                std::lock_guard<std::mutex> lk(mu_);
-                if (ok) {
-                    selectedNickname_ = h.hostName;
-                    scanError_.clear();
-                    discoveredHosts_.clear();
-                    discoveredHosts_.push_back(h);
-                } else {
-                    scanError_ = err;
-                }
-            });
+            StartVerifyIp(ipBuf_);
         }
         ImGui::EndDisabled();
 
-        if (!errCopy.empty()) {
+        if (!snap.scanError.empty()) {
             ImGui::Spacing();
-            ImGui::TextColored(ImVec4(1.0f, 0.56f, 0.36f, 1.0f), "%s", errCopy.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.56f, 0.36f, 1.0f), "%s", snap.scanError.c_str());
         }
     }
 
     void RenderStep3AccountId() {
         ImGui::TextWrapped(
-            "Sony Remote Play pairing requires your 8-byte base64 PSN Account ID (looks like 'AbCdEfGhIjK='). "
+            "Sony Remote Play pairing requires your 8-byte Base64 PSN Account ID (e.g. 'AbCdEfGhIjK='). "
             "This is NOT your PSN password — ViceBox X never asks for or stores your PlayStation password.");
         ImGui::Spacing();
 
@@ -509,20 +516,15 @@ private:
         ImGui::PopStyleColor();
         ImGui::Spacing();
 
-        ImGui::BulletText("Fastest option: Open the guide above to look up your PSN username's Base64 Account ID.");
-        ImGui::BulletText("Copy the exact 12-character base64 string (ending with '=') and paste it below.");
-        ImGui::Spacing();
-
         ImGui::Text("Your Base64 PSN Account ID:");
         ImGui::SetNextItemWidth(340);
-        ImGui::InputText("##psn_account_id", accountIdBuf_, sizeof(accountIdBuf_));
+        ImGui::InputText("##wiz_acct", accountIdBuf_, sizeof(accountIdBuf_));
 
         std::array<uint8_t, 8> acctBytes{};
         std::string normB64, valErr;
         if (std::strlen(accountIdBuf_) > 0) {
             if (ps5_codec::ValidatePsnAccountId(accountIdBuf_, acctBytes, normB64, valErr)) {
-                ImGui::TextColored(ImVec4(0.35f, 0.96f, 0.62f, 1.0f),
-                                   "Valid 8-byte Base64 PSN Account ID! Ready for Step 4.");
+                ImGui::TextColored(ImVec4(0.35f, 0.96f, 0.62f, 1.0f), "Valid 8-byte Base64 PSN Account ID!");
             } else {
                 ImGui::TextColored(ImVec4(1.0f, 0.48f, 0.42f, 1.0f), "%s", valErr.c_str());
             }
@@ -531,18 +533,14 @@ private:
 
     void RenderStep4PairPin(RealGta6Controller& ctrl, const std::function<void(const std::string&)>& onLog) {
         ImGui::TextWrapped(
-            "Now link your PC directly to your PS5 over your local network:\n"
-            "  1. Make sure your PS5 is turned ON and logged into your profile.\n"
-            "  2. On your PS5, open Settings > System > Remote Play > Link Device.\n"
-            "  3. Type the 8-digit code shown on your TV below and click 'Link PS5 Now'.");
+            "On your PS5, open Settings > System > Remote Play > Link Device, then type the 8-digit code below:");
         ImGui::Spacing();
-
         ImGui::TextColored(ImVec4(0.68f, 0.84f, 1.0f, 1.0f), "Target PS5 IP: %s", ipBuf_);
         ImGui::Spacing();
 
         ImGui::Text("8-Digit PS5 Pairing PIN:");
         ImGui::SetNextItemWidth(210);
-        ImGui::InputText("##ps5_pin", pinBuf_, sizeof(pinBuf_), ImGuiInputTextFlags_CharsDecimal);
+        ImGui::InputText("##wiz_pin", pinBuf_, sizeof(pinBuf_), ImGuiInputTextFlags_CharsDecimal);
 
         uint32_t parsedPin = 0;
         std::string pinErr;
@@ -552,49 +550,7 @@ private:
         ImGui::BeginDisabled(busy_.load() || !pinValid);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.64f, 0.36f, 1.0f));
         if (ImGui::Button(busy_.load() ? "Pairing with PS5..." : "Link PS5 Now", ImVec2(190, 28))) {
-            std::string ipStr(ipBuf_);
-            std::string acctStr(accountIdBuf_);
-            uint32_t pinNumCopy = parsedPin;
-            // Immediately clear PIN from UI input buffer!
-            SecureZeroMemory(pinBuf_, sizeof(pinBuf_));
-
-            LaunchBgTask([this, &ctrl, ipStr, acctStr, pinNumCopy, onLog]() mutable {
-                std::array<uint8_t, 8> acctBytes{};
-                std::string normB64, acctErr;
-                if (!ps5_codec::ValidatePsnAccountId(acctStr, acctBytes, normB64, acctErr)) {
-                    std::lock_guard<std::mutex> lk(mu_);
-                    pairErrMsg_ = acctErr;
-                    return;
-                }
-
-                Ps5Credentials newCreds{};
-                std::string regErr;
-                bool ok = ps5_proto::RegisterPs5Host(ipStr, acctBytes, pinNumCopy, newCreds, regErr);
-                pinNumCopy = 0;
-                SecureZeroMemory(acctBytes.data(), acctBytes.size());
-
-                if (ok) {
-                    newCreds.psnAccountIdB64 = normB64;
-                    std::string saveErr;
-                    if (Ps5CredentialVault::Save(newCreds, saveErr)) {
-                        ctrl.SetCredsInMemory(newCreds);
-                        std::lock_guard<std::mutex> lk(mu_);
-                        pairedSuccess_ = true;
-                        selectedNickname_ = newCreds.serverNickname;
-                        pairStatusMsg_ = "SUCCESS! Paired with " + newCreds.serverNickname +
-                                         " (" + newCreds.ps5Ip + ") and encrypted credentials with Windows DPAPI!";
-                        pairErrMsg_.clear();
-                        if (onLog) onLog("[REALGTA6] Paired PS5 (" + newCreds.serverNickname + ") and saved DPAPI encrypted vault.");
-                    } else {
-                        std::lock_guard<std::mutex> lk(mu_);
-                        pairErrMsg_ = "Paired with PS5, but failed encrypting vault: " + saveErr;
-                    }
-                } else {
-                    std::lock_guard<std::mutex> lk(mu_);
-                    pairErrMsg_ = regErr;
-                }
-                newCreds.SecureWipe();
-            });
+            StartPairPs5(ctrl, parsedPin, onLog);
         }
         ImGui::PopStyleColor();
         ImGui::EndDisabled();
@@ -603,197 +559,84 @@ private:
             ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.36f, 1.0f), "%s", pinErr.c_str());
         }
 
-        std::string sm, em;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            sm = pairStatusMsg_;
-            em = pairErrMsg_;
-        }
-        if (!sm.empty()) {
+        auto snap = GetInlineSnapshot();
+        if (!snap.pairStatus.empty()) {
             ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.36f, 0.96f, 0.62f, 1.0f), "%s", sm.c_str());
+            ImGui::TextColored(ImVec4(0.35f, 0.96f, 0.62f, 1.0f), "%s", snap.pairStatus.c_str());
         }
-        if (!em.empty()) {
+        if (!snap.pairErr.empty()) {
             ImGui::Spacing();
-            ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", em.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f), "%s", snap.pairErr.c_str());
+        }
+        if (ctrl.HasRegisteredPs5() && snap.pairStatus.empty()) {
+            Ps5Credentials c = ctrl.GetCredsCopy();
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.42f, 0.88f, 1.0f, 1.0f),
+                               "Already paired with %s (%s) in Windows DPAPI vault.",
+                               c.serverNickname.c_str(), c.ps5Ip.c_str());
+            c.SecureWipe();
         }
     }
 
-    void RenderStep5Quality(const std::function<void(const RealGta6Settings&, bool)>& onSettingsUpdated) {
-        ImGui::TextWrapped(
-            "Pre-tuned for NVIDIA GTX 1050 2GB (automatic NVDEC hardware decoding) at 1080p60 @ 20 Mbps H.264. "
-            "Adjust any option below to match your screen and home Wi-Fi/Ethernet speed:");
-        ImGui::Spacing();
-
-        bool changed = false;
-
-        ImGui::Text("Stream Resolution:");
-        ImGui::SameLine(200);
-        if (ImGui::RadioButton("1080p (Recommended)", settings_.res1080p)) { settings_.res1080p = true; changed = true; }
+    void RenderStep5QualityAndTest(RealGta6Controller& ctrl, const std::function<void(const std::string&)>& onLog) {
+        ImGui::Text("Resolution:");
         ImGui::SameLine();
-        if (ImGui::RadioButton("720p (Ultra-Low Latency)", !settings_.res1080p)) { settings_.res1080p = false; changed = true; }
-
-        ImGui::Text("Frame Rate:");
-        ImGui::SameLine(200);
-        if (ImGui::RadioButton("60 FPS (Smooth)", settings_.fps == 60)) { settings_.fps = 60; changed = true; }
+        if (ImGui::RadioButton("1080p##wr1", settings_.res1080p)) settings_.res1080p = true;
         ImGui::SameLine();
-        if (ImGui::RadioButton("30 FPS (Low Bandwidth)", settings_.fps == 30)) { settings_.fps = 30; changed = true; }
+        if (ImGui::RadioButton("720p##wr2", !settings_.res1080p)) settings_.res1080p = false;
 
-        ImGui::Text("Video Bitrate:");
-        ImGui::SameLine(200);
-        ImGui::SetNextItemWidth(260);
-        if (ImGui::SliderInt("##wiz_br", &settings_.bitrateMbps, 5, 50, "%d Mbps")) changed = true;
+        ImGui::SameLine(250);
+        ImGui::Text("FPS:");
         ImGui::SameLine();
-        ImGui::TextDisabled("(default 20 Mbps)");
-
-        ImGui::Text("Video Codec:");
-        ImGui::SameLine(200);
-        if (ImGui::RadioButton("H.264 (Default / Lowest Latency)", !settings_.useHevc)) { settings_.useHevc = false; changed = true; }
+        if (ImGui::RadioButton("60 FPS##wf1", settings_.fps == 60)) settings_.fps = 60;
         ImGui::SameLine();
-        if (ImGui::RadioButton("HEVC / H.265 (Sharper)", settings_.useHevc)) { settings_.useHevc = true; changed = true; }
+        if (ImGui::RadioButton("30 FPS##wf2", settings_.fps == 30)) settings_.fps = 30;
 
         ImGui::Spacing();
-        if (ImGui::Checkbox("Supersampled 1080p -> 720p Mode (Streams 1080p + Lanczos downscales to 720p)", &settings_.supersample720p)) {
-            changed = true;
-        }
-        if (ImGui::Checkbox("Show Live Stream Stats Overlay (Latency, Bitrate, FPS, Packet Loss)", &settings_.showStreamStats)) {
-            changed = true;
-        }
-        if (ImGui::Checkbox("Turn Remote Play Off / Put PS5 to Rest Mode on Disconnect", &settings_.sleepOnDisconnect)) {
-            changed = true;
-        }
+        ImGui::Text("Codec:");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("H.264 (Recommended)##wc1", !settings_.useHevc)) settings_.useHevc = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("HEVC (H.265)##wc2", settings_.useHevc)) settings_.useHevc = true;
 
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.55f, 0.88f, 1.0f, 1.0f),
-                           "GPU Decoding: Hardware acceleration (hw_decoder = auto / NVDEC / D3D11VA) is enabled automatically.");
+        ImGui::SetNextItemWidth(340);
+        ImGui::SliderInt("Bitrate##wbr", &settings_.bitrateMbps, 5, 50, "%d Mbps");
+        ImGui::Checkbox("Supersampled 1080p -> 720p (Lanczos)", &settings_.supersample720p);
+        ImGui::Checkbox("Show Live Stream Stats HUD", &settings_.showStreamStats);
+        ImGui::Checkbox("Put PS5 in Rest Mode on Disconnect", &settings_.sleepOnDisconnect);
 
-        if (changed && onSettingsUpdated) {
-            onSettingsUpdated(settings_, false);
-        }
-    }
-
-    void RenderStep6Test(RealGta6Controller& ctrl, const std::function<void(const std::string&)>& onLog) {
-        ImGui::TextWrapped(
-            "Verify everything before launching! This checks your official chiaki-ng v1.10.1 installation, "
-            "encrypted DPAPI credentials, and live LAN response + ping latency from your PS5.");
+        ImGui::Spacing();
+        ImGui::Separator();
         ImGui::Spacing();
 
         ImGui::BeginDisabled(busy_.load());
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.92f, 1.0f));
-        if (ImGui::Button(busy_.load() ? "Testing PS5 Connection..." : "Run Connection Test", ImVec2(230, 34))) {
-            Ps5Credentials c = ctrl.GetCredsCopy();
-            LaunchBgTask([this, c, onLog]() mutable {
-                std::string report;
-                bool allOk = true;
-
-                // 1. chiaki-ng binary
-                bool hasChiaki = !RealGta6Controller::FindChiakiExePathW().empty();
-                report += hasChiaki
-                    ? "[PASS] Official chiaki-ng v1.10.1 binary installed & SHA-256 verified.\n"
-                    : "[WARN] chiaki-ng v1.10.1 not downloaded yet (will auto-download & verify on first launch).\n";
-
-                // 2. DPAPI vault
-                if (c.IsComplete()) {
-                    report += "[PASS] Encrypted DPAPI PS5 vault loaded for '" + c.serverNickname + "' (" + c.ps5Ip + ").\n";
-                } else {
-                    report += "[FAIL] PS5 credentials missing — complete Step 4 first.\n";
-                    allOk = false;
-                }
-
-                // 3. Live UDP 9302 probe
-                if (c.IsComplete()) {
-                    Ps5DiscoveredHost h{};
-                    std::string pe;
-                    if (ps5_proto::ProbePs5Host(c.ps5Ip, h, pe, 2200)) {
-                        const char* st = (h.state == Ps5PowerState::Ready) ? "Awake & Ready"
-                                       : (h.state == Ps5PowerState::Standby) ? "Rest Mode (Auto-Wake Supported)"
-                                       : "Online";
-                        char buf[256];
-                        std::snprintf(buf, sizeof(buf),
-                                      "[PASS] PS5 responded on LAN: %s | State: %s | Latency: %.1f ms\n",
-                                      h.hostName.c_str(), st, h.rttMs);
-                        report += buf;
-                        if (!h.runningAppName.empty()) {
-                            report += "       Currently running on PS5: " + h.runningAppName + "\n";
-                        }
-                    } else {
-                        report += "[FAIL] " + pe + "\n";
-                        allOk = false;
-                    }
-                }
-                c.SecureWipe();
-
-                std::lock_guard<std::mutex> lk(mu_);
-                testSummary_ = report;
-                testPassed_ = allOk;
-                if (onLog) onLog(std::string("[REALGTA6] Connection test ") + (allOk ? "PASSED." : "FAILED."));
-            });
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.50f, 0.94f, 1.0f));
+        if (ImGui::Button(busy_.load() ? "Testing PS5..." : "Run Connection Test", ImVec2(220, 30))) {
+            StartConnectionTest(ctrl, onLog);
         }
         ImGui::PopStyleColor();
         ImGui::EndDisabled();
 
-        std::string sum;
-        bool pass = false;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            sum = testSummary_;
-            pass = testPassed_;
-        }
-        if (!sum.empty()) {
+        auto snap = GetInlineSnapshot();
+        if (!snap.testSummary.empty()) {
             ImGui::Spacing();
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.03f, 0.05f, 0.09f, 0.92f));
-            ImGui::BeginChild("test_report_box", ImVec2(-1, 180), true);
-            ImGui::TextColored(pass ? ImVec4(0.42f, 0.96f, 0.64f, 1.0f) : ImVec4(1.0f, 0.72f, 0.36f, 1.0f),
-                               "%s", sum.c_str());
+            ImGui::BeginChild("wiz_test_box", ImVec2(-1, 115), true);
+            ImGui::TextColored(snap.testPassed ? ImVec4(0.42f, 0.96f, 0.64f, 1.0f) : ImVec4(1.0f, 0.72f, 0.36f, 1.0f),
+                               "%s", snap.testSummary.c_str());
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }
     }
 
-    void RenderStep7Finish(RealGta6Controller& ctrl, const std::function<void(const RealGta6Settings&, bool)>&) {
-        Ps5Credentials c = ctrl.GetCredsCopy();
-        ImGui::TextColored(ImVec4(0.40f, 0.96f, 0.65f, 1.0f), "YOU ARE ALL SET FOR 'real gta 6'!");
-        ImGui::Spacing();
-        ImGui::TextWrapped(
-            "Click 'Enable real gta 6 & Finish' below. From now on, whenever you press Play on Grand Theft Auto VI "
-            "inside PS5, Xbox, or ViceOS:");
-        ImGui::Spacing();
-        ImGui::BulletText("ViceBox X plays the Rockstar GTA VI startup intro immediately.");
-        ImGui::BulletText("Behind the intro, ViceBox X wakes your PS5, connects official chiaki-ng v1.10.1 silently, "
-                          "verifies the GTA 6 tile, presses Cross, and waits for the game splash screen.");
-        ImGui::BulletText("Once GTA 6 is loading, the intro fades out smoothly into your live fullscreen PS5 stream!");
-        ImGui::BulletText("Keyboard & controller input pass straight through; F11 toggles borderless fullscreen.");
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-        ImGui::Text("Linked PS5:      %s (%s)",
-                    c.serverNickname.empty() ? "Not Paired" : c.serverNickname.c_str(),
-                    c.ps5Ip.empty() ? "-" : c.ps5Ip.c_str());
-        ImGui::Text("Quality Profile: %s %d FPS @ %d Mbps (%s)%s",
-                    (settings_.res1080p || settings_.supersample720p) ? "1080p" : "720p",
-                    settings_.fps, settings_.bitrateMbps,
-                    settings_.useHevc ? "HEVC" : "H.264",
-                    settings_.supersample720p ? " + Supersampled 720p Lanczos" : "");
-        ImGui::Text("Security:        Credentials encrypted with Windows DPAPI (no PSN password stored)");
-        c.SecureWipe();
-    }
-
     bool wizardOpen_ = false;
-    bool scriptEditorOpen_ = false;
     int  step_ = 1;
-
-    bool chkSameLan_  = true;
-    bool chkEnableRp_ = true;
-    bool chkRestMode_ = false;
-    bool chkGtaFirst_ = false;
 
     RealGta6Settings settings_;
     char ipBuf_[64] = "";
     char accountIdBuf_[64] = "";
     char pinBuf_[16] = "";
-    char scriptBuf_[4096] = "";
-    int  verifyMaxTries_ = 5;
 
     std::string selectedNickname_;
     bool pairedSuccess_ = false;
@@ -808,7 +651,6 @@ private:
     float downloadProg_ = 0.0f;
     std::string downloadMsg_;
     std::string downloadErr_;
-    std::string tileCaptureMsg_;
 
     std::atomic<bool> busy_{false};
     std::atomic<bool> cancelTask_{false};
@@ -940,16 +782,14 @@ private:
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_MODERN, L"Consolas");
 
-        // Line 1: PS5 LIVE | Res | Codec
         HGDIOBJ oldF = SelectObject(mem, fBold);
         SetTextColor(mem, RGB(105, 208, 255));
         char line1[128];
-        std::snprintf(line1, sizeof(line1), "PS5 REMOTE PLAY  |  %s  |  %s",
+        std::snprintf(line1, sizeof(line1), "PS5 LIVE  |  %s  |  %s",
                       st.resLabel.c_str(), st.codecLabel.c_str());
         RECT r1{ 11, 6, kPillW - 10, 25 };
         DrawTextA(mem, line1, -1, &r1, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
-        // Line 2: Latency | Bitrate | FPS | Loss
         SelectObject(mem, fMono);
         COLORREF latCol = (st.latencyMs <= 12.0) ? RGB(92, 244, 158)
                         : (st.latencyMs <= 28.0) ? RGB(255, 210, 76)

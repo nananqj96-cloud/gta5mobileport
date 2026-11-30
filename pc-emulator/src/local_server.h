@@ -24,7 +24,6 @@
 #include "embedded_assets.h"
 #include "hw_monitor.h"
 #include "dev_overlay.h"
-#include "ps5_chiaki.h"
 
 namespace vicebox {
 
@@ -52,12 +51,6 @@ struct SharedEmulatorState {
     int         devFakeFpsLimit    = 30;
     std::string customGta5PlayPath;
     bool        configDirtyFromWeb = false;
-
-    // v3.1 "real gta 6" — Official unmodified chiaki-ng PS5 Remote Play
-    bool             realGta6Enabled        = false;
-    bool             realGta6Ready          = false;
-    RealGta6Settings realGta6Settings;
-    bool             openPs5WizardRequested = false;
 
     // fitanyexe native Win32 embed bridge (HTTP worker -> main Win32 UI thread)
     bool        fitExePendingAttach = false;
@@ -91,13 +84,12 @@ public:
     ~LocalHttpServer() { Stop(); }
 
     bool Start(HwMonitor* hw, SharedEmulatorState* sharedState, std::mutex* stateMu,
-               DevTargetController* devCtrl = nullptr, RealGta6Controller* realGta6Ctrl = nullptr) {
+               DevTargetController* devCtrl = nullptr) {
         if (running_.load()) return true;
         hw_ = hw;
         shared_ = sharedState;
         stateMu_ = stateMu;
         devCtrl_ = devCtrl;
-        realGta6Ctrl_ = realGta6Ctrl;
 
         WSADATA wsa{};
         if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
@@ -497,37 +489,6 @@ private:
             HandleFitAnyExeStatus(client);
             return;
         }
-        if (path == "/vbx/api/realgta6-launch" && method == "POST") {
-            HandleRealGta6Launch(client, body);
-            return;
-        }
-        if (path == "/vbx/api/realgta6-intro-done" && method == "POST") {
-            if (realGta6Ctrl_) realGta6Ctrl_->NotifyIntroEnded();
-            SendJson(client, "{\"ok\":true}");
-            return;
-        }
-        if (path == "/vbx/api/realgta6-reveal" && method == "POST") {
-            if (realGta6Ctrl_) realGta6Ctrl_->RequestRevealAnyway();
-            SendJson(client, "{\"ok\":true}");
-            return;
-        }
-        if (path == "/vbx/api/realgta6-cancel" && method == "POST") {
-            if (realGta6Ctrl_) realGta6Ctrl_->Disconnect(false);
-            SendJson(client, "{\"ok\":true}");
-            return;
-        }
-        if (path == "/vbx/api/realgta6-status") {
-            HandleRealGta6Status(client);
-            return;
-        }
-        if (path == "/vbx/api/realgta6-open-wizard" && method == "POST") {
-            {
-                std::lock_guard<std::mutex> lk(*stateMu_);
-                shared_->openPs5WizardRequested = true;
-            }
-            SendJson(client, "{\"ok\":true}");
-            return;
-        }
         if (path == "/vbx/api/intro-status") {
             HandleIntroStatus(client);
             return;
@@ -617,71 +578,7 @@ private:
             << "\"devGta6ExePath\":\"" << EscapeJson(st.devGta6ExePath) << "\","
             << "\"devFullOverlay\":" << (st.devFullOverlay ? "true" : "false") << ","
             << "\"devFakeFpsEnabled\":" << (st.devFakeFpsEnabled ? "true" : "false") << ","
-            << "\"devFakeFpsLimit\":" << st.devFakeFpsLimit << ","
-            << "\"realGta6Enabled\":" << (st.realGta6Enabled ? "true" : "false") << ","
-            << "\"realGta6Ready\":" << (st.realGta6Ready ? "true" : "false")
-            << "}";
-        SendJson(client, oss.str());
-    }
-
-    void HandleRealGta6Launch(SOCKET client, const std::string& body) {
-        bool enabled = false;
-        RealGta6Settings settings;
-        std::string returnConsole = "ps5";
-        {
-            std::lock_guard<std::mutex> lk(*stateMu_);
-            enabled = shared_->isFoxxyDev && shared_->realGta6Enabled;
-            settings = shared_->realGta6Settings;
-            returnConsole = shared_->consoleTarget;
-        }
-        std::string reqFrom;
-        if (ExtractJsonString(body, "from", reqFrom)) {
-            if (reqFrom == "ps5" || reqFrom == "xbox" || reqFrom == "viceos") {
-                returnConsole = reqFrom;
-            }
-        }
-        if (!enabled || !realGta6Ctrl_) {
-            SendJson(client, "{\"ok\":false,\"error\":\"real gta 6 mode is not enabled in Developer Settings.\"}");
-            return;
-        }
-        if (!realGta6Ctrl_->HasRegisteredPs5()) {
-            {
-                std::lock_guard<std::mutex> lk(*stateMu_);
-                shared_->openPs5WizardRequested = true;
-            }
-            SendJson(client, "{\"ok\":false,\"needsWizard\":true,\"error\":\"PS5 is not paired yet. Opening the 7-Step PS5 Setup Wizard...\"}");
-            return;
-        }
-        std::string err;
-        if (!realGta6Ctrl_->StartLaunch(settings, returnConsole, err)) {
-            SendJson(client, "{\"ok\":false,\"error\":\"" + EscapeJson(err) + "\"}");
-            return;
-        }
-        SendJson(client, "{\"ok\":true,\"phase\":\"waking\"}");
-    }
-
-    void HandleRealGta6Status(SOCKET client) {
-        if (!realGta6Ctrl_) {
-            SendJson(client, "{\"phase\":\"idle\"}");
-            return;
-        }
-        RealGta6StatusSnapshot s = realGta6Ctrl_->GetStatus();
-        char numBuf[256];
-        std::snprintf(numBuf, sizeof(numBuf),
-                      "\"progress\":%.3f,\"latencyMs\":%.1f,\"bitrateMbps\":%.1f,\"fps\":%.0f,\"packetLossPct\":%.1f",
-                      s.progress, s.stats.latencyMs, s.stats.bitrateMbps, s.stats.fps, s.stats.packetLossPct);
-        std::ostringstream oss;
-        oss << "{"
-            << "\"phase\":\"" << EscapeJson(s.phaseKey) << "\","
-            << "\"title\":\"" << EscapeJson(s.title) << "\","
-            << "\"message\":\"" << EscapeJson(s.message) << "\","
-            << "\"error\":\"" << EscapeJson(s.error) << "\","
-            << "\"canRevealAnyway\":" << (s.canRevealAnyway ? "true" : "false") << ","
-            << "\"revealRequested\":" << (s.revealRequested ? "true" : "false") << ","
-            << "\"codec\":\"" << EscapeJson(s.stats.codecLabel) << "\","
-            << "\"res\":\"" << EscapeJson(s.stats.resLabel) << "\","
-            << "\"runningApp\":\"" << EscapeJson(s.stats.runningApp) << "\","
-            << numBuf
+            << "\"devFakeFpsLimit\":" << st.devFakeFpsLimit
             << "}";
         SendJson(client, oss.str());
     }
@@ -1336,7 +1233,6 @@ private:
     SharedEmulatorState* shared_ = nullptr;
     std::mutex* stateMu_ = nullptr;
     DevTargetController* devCtrl_ = nullptr;
-    RealGta6Controller* realGta6Ctrl_ = nullptr;
 
     HINTERNET hSession_ = nullptr;
     SOCKET listenSock_ = INVALID_SOCKET;

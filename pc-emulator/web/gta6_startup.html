@@ -17,11 +17,7 @@
     position: fixed; inset: 0;
     background: #000;
     display: flex; align-items: center; justify-content: center;
-    opacity: 1;
-    transition: opacity 0.42s ease;
   }
-  #stage.reveal-fade { opacity: 0; }
-
   #introVid {
     position: fixed; inset: 0;
     width: 100vw; height: 100vh;
@@ -58,17 +54,6 @@
     backdrop-filter: blur(8px);
   }
 
-  #bgStatusPill {
-    position: fixed; left: 26px; top: 22px; z-index: 32;
-    padding: 7px 14px; border-radius: 999px;
-    background: rgba(4, 10, 22, 0.68);
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    color: #bae6fd;
-    font-size: 11.5px; font-weight: 700; letter-spacing: 0.7px;
-    backdrop-filter: blur(8px);
-    display: none;
-  }
-
   #bootPanel {
     position: fixed; inset: 0; z-index: 40;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -79,9 +64,6 @@
     text-align: center;
   }
   #bootPanel.show { opacity: 1; pointer-events: auto; }
-  #bootPanel.ps5-theme {
-    background: radial-gradient(circle at 50% 40%, rgba(12, 32, 72, 0.94), #02050d 72%);
-  }
 
   .vbx-logo {
     font-size: 13px; font-weight: 800; letter-spacing: 4px;
@@ -89,8 +71,6 @@
     color: #ff6ec7;
     margin-bottom: 14px;
   }
-  .ps5-theme .vbx-logo { color: #38bdf8; }
-
   .vbx-title {
     font-size: 32px; font-weight: 900; letter-spacing: 2px;
     text-transform: uppercase;
@@ -99,43 +79,34 @@
     margin-bottom: 10px;
   }
   .vbx-sub {
-    font-size: 14px; color: #cbd5e1; max-width: 580px; line-height: 1.5;
-    margin-bottom: 22px;
+    font-size: 14px; color: #cbd5e1; max-width: 540px; line-height: 1.5;
+    margin-bottom: 24px;
   }
   .vbx-bar-wrap {
-    width: min(390px, 78vw); height: 6px; border-radius: 999px;
+    width: min(360px, 76vw); height: 5px; border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
     overflow: hidden;
-    margin-bottom: 18px;
+    margin-bottom: 20px;
   }
   .vbx-bar {
     width: 44%; height: 100%; border-radius: 999px;
     background: linear-gradient(90deg, #ff2d92, #22d3ee);
     animation: slideBar 1.25s ease-in-out infinite;
   }
-  .vbx-bar.determinate {
-    animation: none;
-    transition: width 0.25s ease;
-    background: linear-gradient(90deg, #0070d1, #38bdf8, #ff6ec7);
-  }
   @keyframes slideBar {
     0%   { transform: translateX(-110%); }
     100% { transform: translateX(260%); }
-  }
-  .vbx-meta {
-    font-size: 12px; color: #94a3b8; letter-spacing: 0.6px;
-    margin-bottom: 12px; display: none;
   }
   .vbx-err {
     display: none;
     margin-top: 8px;
     padding: 14px 18px;
-    max-width: 560px;
+    max-width: 520px;
     border-radius: 12px;
-    background: rgba(127, 29, 29, 0.48);
-    border: 1px solid rgba(248, 113, 113, 0.58);
+    background: rgba(127, 29, 29, 0.45);
+    border: 1px solid rgba(248, 113, 113, 0.55);
     color: #fecaca;
-    font-size: 13.5px; line-height: 1.55;
+    font-size: 13.5px; line-height: 1.5;
   }
   .vbx-actions {
     display: none;
@@ -149,26 +120,22 @@
   }
   .vbx-btn:hover { transform: translateY(-1px); filter: brightness(1.1); }
   .vbx-btn.primary { background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; }
-  .vbx-btn.ps5btn  { background: linear-gradient(135deg, #0070d1, #0ea5e9); color: #fff; }
   .vbx-btn.ghost   { background: rgba(255, 255, 255, 0.12); color: #f8fafc; border: 1px solid rgba(255,255,255,0.2); }
 </style>
 </head>
 <body>
 <div id="stage">
   <video id="introVid" playsinline preload="auto"></video>
-  <div id="bgStatusPill">PS5 Remote Play — Preparing stream in background...</div>
   <button id="unmutePill" type="button">Tap to Unmute Audio</button>
   <button id="skipHint" type="button">Skip Intro [Space / Click]</button>
 
   <div id="bootPanel">
-    <div class="vbx-logo" id="bootLogo">VICEBOX X · FITANYEXE EMBED ENGINE</div>
+    <div class="vbx-logo">VICEBOX X · FITANYEXE EMBED ENGINE</div>
     <div class="vbx-title" id="bootTitle">Grand Theft Auto VI</div>
     <div class="vbx-sub" id="bootStatus">Starting selected executable inside ViceBox X viewport...</div>
-    <div class="vbx-meta" id="bootMeta"></div>
-    <div class="vbx-bar-wrap" id="bootBarWrap"><div class="vbx-bar" id="bootBar"></div></div>
+    <div class="vbx-bar-wrap" id="bootBarWrap"><div class="vbx-bar"></div></div>
     <div class="vbx-err" id="bootErr"></div>
     <div class="vbx-actions" id="bootActions">
-      <button class="vbx-btn ps5btn" id="revealBtn" type="button" style="display:none">Reveal Stream Anyway</button>
       <button class="vbx-btn primary" id="retryBtn" type="button">Retry Launch</button>
       <button class="vbx-btn ghost" id="backBtn" type="button">Return to Console</button>
     </div>
@@ -180,151 +147,33 @@
   'use strict';
 
   const params = new URLSearchParams(window.location.search);
-  const mode = (params.get('mode') || 'fitanyexe').toLowerCase();
-  const isRealGta6 = (mode === 'realgta6');
   const fromConsole = (params.get('vbx_from') || 'ps5').toLowerCase();
   const returnPath = (fromConsole === 'xbox') ? '/xbox/' : (fromConsole === 'viceos' ? '/viceos/' : '/ps5/');
 
-  const stage       = document.getElementById('stage');
   const vid         = document.getElementById('introVid');
-  const bgPill      = document.getElementById('bgStatusPill');
   const skipHint    = document.getElementById('skipHint');
   const unmutePill  = document.getElementById('unmutePill');
   const bootPanel   = document.getElementById('bootPanel');
-  const bootLogo    = document.getElementById('bootLogo');
   const bootTitle   = document.getElementById('bootTitle');
   const bootStatus  = document.getElementById('bootStatus');
-  const bootMeta    = document.getElementById('bootMeta');
   const bootBarWrap = document.getElementById('bootBarWrap');
-  const bootBar     = document.getElementById('bootBar');
   const bootErr     = document.getElementById('bootErr');
   const bootActions = document.getElementById('bootActions');
-  const revealBtn   = document.getElementById('revealBtn');
   const retryBtn    = document.getElementById('retryBtn');
   const backBtn     = document.getElementById('backBtn');
 
-  let introFinished = false;
-  let fitLaunched = false;
-  let realStarted = false;
+  let launched = false;
   let pollTimer = null;
 
-  if (isRealGta6) {
-    bootPanel.classList.add('ps5-theme');
-    bootLogo.textContent = 'VICEBOX X · REAL GTA 6 (OFFICIAL CHIAKI-NG PS5)';
-    bootTitle.textContent = 'Grand Theft Auto VI';
-    bootStatus.textContent = 'Connecting to your PlayStation 5 on local network...';
-    bootBar.classList.add('determinate');
-    bootBar.style.width = '12%';
-  }
-
-  function showError(msg, canReveal) {
-    if (pollTimer && !canReveal) { clearInterval(pollTimer); pollTimer = null; }
+  function showError(msg) {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     bootBarWrap.style.display = 'none';
+    bootStatus.textContent = 'Could not embed the selected executable inside ViceBox X.';
     bootErr.textContent = msg || 'Unknown launch error.';
     bootErr.style.display = 'block';
     bootActions.style.display = 'flex';
-    revealBtn.style.display = canReveal ? 'inline-block' : 'none';
-    if (!introFinished) {
-      introFinished = true;
-      try { vid.pause(); } catch (_) {}
-      vid.classList.add('fade-out');
-      skipHint.classList.remove('show');
-      unmutePill.style.display = 'none';
-      bgPill.style.display = 'none';
-      bootPanel.classList.add('show');
-    }
   }
 
-  // ==================== REAL GTA 6 BACKGROUND LAUNCH PIPELINE ====================
-  async function startRealGta6InBackground() {
-    if (realStarted) return;
-    realStarted = true;
-    bgPill.style.display = 'block';
-    bgPill.textContent = 'PS5 Remote Play — Waking & linking silently in background...';
-
-    try {
-      const res = await fetch('/vbx/api/realgta6-launch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: fromConsole })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        showError((data && data.error) ? data.error : 'Could not start PS5 Remote Play.', false);
-        return;
-      }
-      pollRealGta6Status();
-    } catch (err) {
-      showError('Connection error while contacting ViceBox X host: ' + (err && err.message ? err.message : err), false);
-    }
-  }
-
-  function pollRealGta6Status() {
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(async () => {
-      try {
-        const res = await fetch('/vbx/api/realgta6-status', { cache: 'no-store' });
-        if (!res.ok) return;
-        const st = await res.json();
-
-        if (st.message) {
-          bgPill.textContent = st.message;
-          bootStatus.textContent = st.message;
-        }
-        if (typeof st.progress === 'number') {
-          const pct = Math.max(8, Math.min(100, Math.round(st.progress * 100)));
-          bootBar.style.width = pct + '%';
-        }
-        if (st.res || st.codec) {
-          bootMeta.style.display = 'block';
-          const lat = (st.latencyMs && st.latencyMs > 0) ? (' · LAN ' + st.latencyMs.toFixed(1) + ' ms') : '';
-          bootMeta.textContent = (st.res || '1080p60') + ' · ' + (st.codec || 'H.264') + lat;
-        }
-
-        if (st.canRevealAnyway && introFinished && st.phase !== 'error' && st.phase !== 'verify_failed') {
-          bootActions.style.display = 'flex';
-          revealBtn.style.display = 'inline-block';
-          retryBtn.style.display = 'none';
-        }
-
-        if (st.revealRequested || st.phase === 'revealing' || st.phase === 'streaming') {
-          stage.classList.add('reveal-fade');
-          if (st.phase === 'streaming') {
-            clearInterval(pollTimer);
-            pollTimer = null;
-          }
-          return;
-        }
-
-        if (st.phase === 'verify_failed') {
-          bootStatus.textContent = 'Automatic GTA 6 tile verification stopped safely before pressing Cross.';
-          retryBtn.style.display = 'inline-block';
-          showError(st.error || 'Could not confirm GTA 6 tile on PS5 home screen.', true);
-        } else if (st.phase === 'error') {
-          bootStatus.textContent = 'Could not start PS5 Remote Play stream.';
-          retryBtn.style.display = 'inline-block';
-          showError(st.error || 'PS5 Remote Play connection failed.', false);
-        }
-      } catch (_) {}
-    }, 200);
-  }
-
-  async function onIntroEndedRealGta6() {
-    if (introFinished) return;
-    introFinished = true;
-    try { vid.pause(); } catch (_) {}
-    vid.classList.add('fade-out');
-    skipHint.classList.remove('show');
-    unmutePill.style.display = 'none';
-    bgPill.style.display = 'none';
-    bootPanel.classList.add('show');
-
-    try {
-      await fetch('/vbx/api/realgta6-intro-done', { method: 'POST' });
-    } catch (_) {}
-  }
-
-  // ==================== FITANYEXE PIPELINE (100% PRESERVED) ====================
   function pollFitStatus() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
@@ -342,17 +191,15 @@
           clearInterval(pollTimer);
           pollTimer = null;
         } else if (st.state === 'error') {
-          bootStatus.textContent = 'Could not embed the selected executable inside ViceBox X.';
-          showError(st.error || 'The selected .exe failed to open an embeddable window.', false);
+          showError(st.error || 'The selected .exe failed to open an embeddable window.');
         }
       } catch (_) {}
     }, 200);
   }
 
   async function launchEmbeddedExe() {
-    if (fitLaunched) return;
-    fitLaunched = true;
-    introFinished = true;
+    if (launched) return;
+    launched = true;
 
     try { vid.pause(); } catch (_) {}
     vid.classList.add('fade-out');
@@ -373,7 +220,7 @@
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        showError((data && data.error) ? data.error : 'Failed to start selected .exe.', false);
+        showError((data && data.error) ? data.error : 'Failed to start selected .exe.');
         return;
       }
       if (data.exeName) {
@@ -382,49 +229,27 @@
       }
       pollFitStatus();
     } catch (err) {
-      showError('Connection error while contacting ViceBox X host: ' + (err && err.message ? err.message : err), false);
+      showError('Connection error while contacting ViceBox X host: ' + (err && err.message ? err.message : err));
     }
   }
-
-  function finishIntro() {
-    if (isRealGta6) onIntroEndedRealGta6();
-    else launchEmbeddedExe();
-  }
-
-  revealBtn.addEventListener('click', async () => {
-    stage.classList.add('reveal-fade');
-    try { await fetch('/vbx/api/realgta6-reveal', { method: 'POST' }); } catch (_) {}
-  });
 
   retryBtn.addEventListener('click', () => {
-    if (isRealGta6) {
-      realStarted = false;
-      bootErr.style.display = 'none';
-      bootActions.style.display = 'none';
-      bootBarWrap.style.display = 'block';
-      bootBar.style.width = '12%';
-      startRealGta6InBackground();
-    } else {
-      fitLaunched = false;
-      launchEmbeddedExe();
-    }
+    launched = false;
+    launchEmbeddedExe();
   });
 
-  backBtn.addEventListener('click', async () => {
-    if (isRealGta6) {
-      try { await fetch('/vbx/api/realgta6-cancel', { method: 'POST' }); } catch (_) {}
-    }
+  backBtn.addEventListener('click', () => {
     window.location.href = returnPath;
   });
 
   // Skip controls: Space / Enter / Escape / Click / Gamepad A/X/Start
-  skipHint.addEventListener('click', (e) => { e.stopPropagation(); finishIntro(); });
+  skipHint.addEventListener('click', (e) => { e.stopPropagation(); launchEmbeddedExe(); });
   vid.addEventListener('click', () => {
     if (vid.muted) {
       vid.muted = false;
       unmutePill.style.display = 'none';
     } else if (vid.currentTime > 0.6) {
-      finishIntro();
+      launchEmbeddedExe();
     }
   });
   unmutePill.addEventListener('click', (e) => {
@@ -435,23 +260,23 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (introFinished) return;
+    if (launched) return;
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
       e.preventDefault();
-      finishIntro();
+      launchEmbeddedExe();
     }
   });
 
   // Gamepad polling so DualSense X / Xbox A skips intro cleanly
   (function pollPad() {
-    if (introFinished) return;
+    if (launched) return;
     try {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       for (const p of pads) {
         if (!p || !p.buttons) continue;
         if ((p.buttons[0] && p.buttons[0].pressed) || (p.buttons[9] && p.buttons[9].pressed)) {
           if (vid.currentTime > 0.5) {
-            finishIntro();
+            launchEmbeddedExe();
             return;
           }
         }
@@ -460,19 +285,15 @@
     requestAnimationFrame(pollPad);
   })();
 
-  // Start embedded official GTA VI startup intro .mp4 immediately (and launch PS5 in parallel for realgta6!)
+  // Start embedded official GTA VI startup intro .mp4 immediately
   async function bootIntro() {
-    if (isRealGta6) {
-      startRealGta6InBackground();
-    }
-
     let mp4Url = '/vbx/media/gta6_intro.mp4';
     try {
       const stRes = await fetch('/vbx/api/intro-status', { cache: 'no-store' });
       if (stRes.ok) {
         const st = await stRes.json();
         if (!st.ready) {
-          finishIntro();
+          launchEmbeddedExe();
           return;
         }
         if (st.video || st.url) mp4Url = st.video || st.url;
@@ -483,17 +304,17 @@
     vid.muted = false;
     vid.volume = 1.0;
 
-    vid.addEventListener('ended', () => finishIntro());
-    vid.addEventListener('error', () => finishIntro());
+    vid.addEventListener('ended', () => launchEmbeddedExe());
+    vid.addEventListener('error', () => launchEmbeddedExe());
 
     setTimeout(() => {
-      if (!introFinished) skipHint.classList.add('show');
+      if (!launched) skipHint.classList.add('show');
     }, 900);
 
     // Safety fallback if video fails to begin playback within 6s
     const startGuard = setTimeout(() => {
-      if (!introFinished && vid.currentTime < 0.05) {
-        finishIntro();
+      if (!launched && vid.currentTime < 0.05) {
+        launchEmbeddedExe();
       }
     }, 6000);
 
@@ -502,12 +323,13 @@
     try {
       await vid.play();
     } catch (_) {
+      // Autoplay audio fallback
       try {
         vid.muted = true;
         await vid.play();
         unmutePill.style.display = 'block';
       } catch (_) {
-        finishIntro();
+        launchEmbeddedExe();
       }
     }
   }
