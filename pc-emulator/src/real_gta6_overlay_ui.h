@@ -1374,11 +1374,11 @@ private:
         ImGui::TextColored(ImVec4(0.28f, 0.86f, 0.98f, 1.0f), "5. REAL GTA 6 IN-WINDOW CONTAINMENT ENGINE");
         ImGui::PopFont();
         static const char* kEmbedModes[2] = {
-            "Stealth GPU Compositor Inside Aetherix (Default — Enables FrameGen, ReShade, Dev HUD & Recorder)",
-            "Direct Win32 SetParent Child Embed Inside Aetherix (Zero Capture Overhead — Native Child HWND)"
+            "WGC GPU Compositor Inside Aetherix (Default — Zero-Copy + FrameGen, ReShade, Dev HUD & Recorder)",
+            "Direct Borderless Lock Inside Aetherix (Deadlock-Free Native Viewport — Zero Capture Overhead)"
         };
         if (ImGui::Combo("Containment Mode", &cfg.realGta6EmbedMode, kEmbedModes, 2)) changed = true;
-        ImGui::TextDisabled("Applies cleanly on next connect (or automatically falls back to Direct Child Embed if WGC is unavailable).");
+        ImGui::TextDisabled("Applies cleanly on next connect. Both modes keep Real GTA 6 strictly inside Aetherix with zero freeze.");
 
         ImGui::Spacing();
         ImGui::Separator();

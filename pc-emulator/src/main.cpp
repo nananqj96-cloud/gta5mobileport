@@ -3814,7 +3814,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 kbmEngine.SetTargetChiakiHwnd(tHwnd);
                 if (compOk && tHwnd && exeHost.IsCompositorCaptureMode()) {
                     gpuCompositor.StartCapture(tHwnd);
-                    app.PushLog("[COMPOSITOR] GPU capture active (" + gpuCompositor.GetTelemetry().backendLabel +
+                    std::string diag = gpuCompositor.GetLastWgcDiagnostic();
+                    std::string extra = (!diag.empty() && diag != "OK") ? (" [" + diag + "]") : "";
+                    app.PushLog("[COMPOSITOR] GPU capture active (" + gpuCompositor.GetTelemetry().backendLabel + extra +
                                 ") — Frame Gen, ReShade FX, Customizable Rockstar Dev HUD & Recorder ready!");
                 }
                 app.ShowToast(overlayCfg.pcPortShowcaseMode
@@ -3979,10 +3981,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 RECT rc{};
                 GetClientRect(g_hWnd, &rc);
                 exeHost.SetSupersample720p(app.config.realGta6Supersample720p);
-                // Zero-delay attach: intercept chiaki.exe on frame 0 so it NEVER opens a separate window!
+                // Give Qt6/OpenGL 250ms to finish creating its swapchain cleanly, then lock inside Aetherix
+                // with allowSetParent=false so cross-process SetParent can NEVER deadlock Qt6!
                 const bool useCompositor = (overlayCfg.realGta6EmbedMode == 0);
                 exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top,
-                                    /*settleDelayMs=*/0, /*compositorCaptureMode=*/useCompositor);
+                                    /*settleDelayMs=*/250, /*compositorCaptureMode=*/useCompositor,
+                                    /*allowSetParent=*/false);
             }
             if (exeHost.IsActive()) {
                 RECT rc{};
@@ -3997,16 +4001,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                     capturedChiakiHwnd = curHwnd;
                     kbmEngine.SetTargetChiakiHwnd(curHwnd);
                     if (compOk && exeHost.IsCompositorCaptureMode()) gpuCompositor.StartCapture(curHwnd);
-                }
-                // Automatic safety net: if WGC stealth capture didn't yield a frame within 5.0s,
-                // seamlessly upgrade to true Win32 SetParent(WS_CHILD) directly inside Aetherix!
-                if (exeHost.IsCompositorCaptureMode() &&
-                    exeHost.GetDockedDurationMs() > 5000ULL &&
-                    !gpuCompositor.HasValidFrame()) {
-                    gpuCompositor.StopCapture();
-                    if (exeHost.FallbackToTrueChildEmbed("WGC frame timeout — direct child containment active")) {
-                        app.ShowToast("Real GTA 6 switched to Direct Child Embed strictly inside Aetherix!", Palette::Cyan);
-                    }
                 }
             }
 

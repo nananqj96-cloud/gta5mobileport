@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -99,6 +100,10 @@ public:
         pendingMidFrame_ = false;
         lastSceneCut_ = false;
         prevLuma16x9Valid_ = false;
+        wgcRetryCount_ = 0;
+        lastWgcRetryMs_ = NowMs();
+        lastPwPollMs_ = 0.0;
+        lastWgcDiag_.clear();
 
         // Attempt zero-copy GPU Windows.Graphics.Capture first!
         if (TryStartWgc(targetHwnd)) {
@@ -108,30 +113,18 @@ public:
             return true;
         }
 
-        // Fallback: PrintWindow(PW_RENDERFULLCONTENT) -> D3D11 staging upload
+        // Fallback: safe non-blocking PrintWindow(PW_RENDERFULLCONTENT) while retrying WGC automatically!
+        // NOTE: targetHwnd_ MUST remain set (TryStartWgc uses ReleaseWgcObjects(), NOT StopCapture()!)
         telemetry_.capturing = true;
         telemetry_.usingWgc = false;
-        telemetry_.backendLabel = "DWM PrintWindow Fallback";
+        telemetry_.backendLabel = "DWM PrintWindow Fallback (Retrying WGC)";
         return true;
     }
 
+    std::string GetLastWgcDiagnostic() const { return lastWgcDiag_; }
+
     void StopCapture() {
-        if (wgcSession_) {
-            wgcSession_->Release();
-            wgcSession_ = nullptr;
-        }
-        if (wgcFramePool_) {
-            wgcFramePool_->Release();
-            wgcFramePool_ = nullptr;
-        }
-        if (wgcItem_) {
-            wgcItem_->Release();
-            wgcItem_ = nullptr;
-        }
-        if (wgcDevice_) {
-            wgcDevice_->Release();
-            wgcDevice_ = nullptr;
-        }
+        ReleaseWgcObjects();
         if (pwBitmap_) { DeleteObject(pwBitmap_); pwBitmap_ = nullptr; }
         if (pwDc_) { DeleteDC(pwDc_); pwDc_ = nullptr; }
         pwBits_ = nullptr;
@@ -157,7 +150,7 @@ public:
     int GetOutputHeight() const { return texH_; }
 
     /**
-     * Called once per ViceBox X render frame (60Hz VSync) while Real GTA 6 is live.
+     * Called once per Aetherix render frame (60Hz VSync) while Real GTA 6 is live.
      * Pulls the latest GPU frame from chiaki.exe, detects unique 30 FPS game frames,
      * runs GTX-1050-friendly HLSL Optical Flow when Frame Gen is ON, applies ReShade FX,
      * and respects the Fake FPS Limiter cleanly without stalling chiaki.exe's network!
@@ -167,7 +160,17 @@ public:
 
         const double t0 = NowMs();
 
-        // 1) Acquire latest GPU surface from chiaki.exe (WGC zero-copy or PrintWindow fallback)
+        // Auto-upgrade to WGC zero-copy if initial TryStartWgc ran before Qt6 finished creating its surface!
+        if (!telemetry_.usingWgc && wgcRetryCount_ < 15 && (t0 - lastWgcRetryMs_) >= 500.0) {
+            lastWgcRetryMs_ = t0;
+            ++wgcRetryCount_;
+            if (TryStartWgc(targetHwnd_)) {
+                telemetry_.usingWgc = true;
+                telemetry_.backendLabel = "WGC GPU Direct (Zero-Copy)";
+            }
+        }
+
+        // 1) Acquire latest GPU surface from chiaki.exe (WGC zero-copy or non-blocking PrintWindow fallback)
         bool gotRawFrame = false;
         if (telemetry_.usingWgc) {
             gotRawFrame = PollWgcFrame();
@@ -361,38 +364,76 @@ private:
         }
     }
 
+    void ReleaseWgcObjects() {
+        if (wgcSession_) {
+            wgcSession_->Release();
+            wgcSession_ = nullptr;
+        }
+        if (wgcFramePool_) {
+            wgcFramePool_->Release();
+            wgcFramePool_ = nullptr;
+        }
+        if (wgcItem_) {
+            wgcItem_->Release();
+            wgcItem_ = nullptr;
+        }
+        if (wgcDevice_) {
+            wgcDevice_->Release();
+            wgcDevice_ = nullptr;
+        }
+    }
+
+    void SetWgcDiag(const char* step, HRESULT hr) {
+        char buf[128]{};
+        std::snprintf(buf, sizeof(buf), "%s (hr=0x%08lX)", step, static_cast<unsigned long>(hr));
+        lastWgcDiag_ = buf;
+    }
+
     bool TryStartWgc(HWND hwnd) {
+        ReleaseWgcObjects();
         if (!pRoGetActivationFactory_ || !pWindowsCreateStringRef_ || !pCreateDirect3D11Device_) {
+            lastWgcDiag_ = "WGC runtime exports unavailable";
             return false;
         }
 
         // 1) Wrap our ID3D11Device as WinRT IDirect3DDevice
         IDXGIDevice* dxgiDev = nullptr;
-        if (FAILED(device_->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDev))) || !dxgiDev) {
+        HRESULT hr = device_->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDev));
+        if (FAILED(hr) || !dxgiDev) {
+            SetWgcDiag("QI(IDXGIDevice)", hr);
             return false;
         }
         IInspectable* inspDev = nullptr;
-        HRESULT hr = pCreateDirect3D11Device_(dxgiDev, &inspDev);
+        hr = pCreateDirect3D11Device_(dxgiDev, &inspDev);
         dxgiDev->Release();
-        if (FAILED(hr) || !inspDev) return false;
+        if (FAILED(hr) || !inspDev) {
+            SetWgcDiag("CreateDirect3D11DeviceFromDXGIDevice", hr);
+            return false;
+        }
 
         hr = inspDev->QueryInterface(__uuidof(ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice),
                                      reinterpret_cast<void**>(&wgcDevice_));
         inspDev->Release();
-        if (FAILED(hr) || !wgcDevice_) return false;
+        if (FAILED(hr) || !wgcDevice_) {
+            SetWgcDiag("QI(IDirect3DDevice)", hr);
+            return false;
+        }
 
         // 2) Create GraphicsCaptureItem for chiaki.exe's top-level HWND
         const wchar_t* itemClass = L"Windows.Graphics.Capture.GraphicsCaptureItem";
         HSTRING_HEADER itemHdr{};
         HSTRING itemHs = nullptr;
-        if (FAILED(pWindowsCreateStringRef_(itemClass, static_cast<UINT32>(wcslen(itemClass)), &itemHdr, &itemHs))) {
-            StopCapture();
+        hr = pWindowsCreateStringRef_(itemClass, static_cast<UINT32>(wcslen(itemClass)), &itemHdr, &itemHs);
+        if (FAILED(hr)) {
+            SetWgcDiag("WindowsCreateStringRef(Item)", hr);
+            ReleaseWgcObjects();
             return false;
         }
         IGraphicsCaptureItemInterop* interop = nullptr;
         hr = pRoGetActivationFactory_(itemHs, __uuidof(IGraphicsCaptureItemInterop), reinterpret_cast<void**>(&interop));
         if (FAILED(hr) || !interop) {
-            StopCapture();
+            SetWgcDiag("RoGetActivationFactory(ItemInterop)", hr);
+            ReleaseWgcObjects();
             return false;
         }
         hr = interop->CreateForWindow(hwnd,
@@ -400,13 +441,16 @@ private:
                                       reinterpret_cast<void**>(&wgcItem_));
         interop->Release();
         if (FAILED(hr) || !wgcItem_) {
-            StopCapture();
+            SetWgcDiag("CreateForWindow", hr);
+            ReleaseWgcObjects();
             return false;
         }
 
         ABI::Windows::Graphics::SizeInt32 sz{};
-        if (FAILED(wgcItem_->get_Size(&sz)) || sz.Width <= 0 || sz.Height <= 0) {
-            StopCapture();
+        hr = wgcItem_->get_Size(&sz);
+        if (FAILED(hr) || sz.Width <= 0 || sz.Height <= 0) {
+            SetWgcDiag("wgcItem->get_Size(0x0)", hr);
+            ReleaseWgcObjects();
             return false;
         }
         wgcPoolSize_ = sz;
@@ -415,8 +459,10 @@ private:
         const wchar_t* poolClass = L"Windows.Graphics.Capture.Direct3D11CaptureFramePool";
         HSTRING_HEADER poolHdr{};
         HSTRING poolHs = nullptr;
-        if (FAILED(pWindowsCreateStringRef_(poolClass, static_cast<UINT32>(wcslen(poolClass)), &poolHdr, &poolHs))) {
-            StopCapture();
+        hr = pWindowsCreateStringRef_(poolClass, static_cast<UINT32>(wcslen(poolClass)), &poolHdr, &poolHs);
+        if (FAILED(hr)) {
+            SetWgcDiag("WindowsCreateStringRef(Pool)", hr);
+            ReleaseWgcObjects();
             return false;
         }
         ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics2* poolStatics2 = nullptr;
@@ -424,7 +470,8 @@ private:
                                       __uuidof(ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics2),
                                       reinterpret_cast<void**>(&poolStatics2));
         if (FAILED(hr) || !poolStatics2) {
-            StopCapture();
+            SetWgcDiag("RoGetActivationFactory(PoolStatics2)", hr);
+            ReleaseWgcObjects();
             return false;
         }
         hr = poolStatics2->CreateFreeThreaded(
@@ -435,13 +482,15 @@ private:
             &wgcFramePool_);
         poolStatics2->Release();
         if (FAILED(hr) || !wgcFramePool_) {
-            StopCapture();
+            SetWgcDiag("CreateFreeThreaded", hr);
+            ReleaseWgcObjects();
             return false;
         }
 
         hr = wgcFramePool_->CreateCaptureSession(wgcItem_, &wgcSession_);
         if (FAILED(hr) || !wgcSession_) {
-            StopCapture();
+            SetWgcDiag("CreateCaptureSession", hr);
+            ReleaseWgcObjects();
             return false;
         }
 
@@ -481,9 +530,11 @@ private:
 
         hr = wgcSession_->StartCapture();
         if (FAILED(hr)) {
-            StopCapture();
+            SetWgcDiag("StartCapture", hr);
+            ReleaseWgcObjects();
             return false;
         }
+        lastWgcDiag_ = "OK";
         return true;
     }
 
@@ -545,6 +596,18 @@ private:
 
     bool PollPrintWindowFrame() {
         if (!targetHwnd_ || !IsWindow(targetHwnd_)) return false;
+
+        // Throttle PrintWindow fallback to max 30Hz & verify target thread is responsive
+        // so synchronous WM_PRINT can NEVER stall or freeze Aetherix's UI thread!
+        const double now = NowMs();
+        if ((now - lastPwPollMs_) < 32.0) return false;
+        lastPwPollMs_ = now;
+
+        DWORD_PTR pingRes = 0;
+        if (!SendMessageTimeoutW(targetHwnd_, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 35, &pingRes)) {
+            return false;
+        }
+
         RECT rc{};
         if (!GetClientRect(targetHwnd_, &rc)) return false;
         int w = rc.right - rc.left;
@@ -1266,6 +1329,10 @@ float4 PSComposite(VSOut i) : SV_Target {
     uint64_t uniqueFrameCount_     = 0;
     uint64_t generatedFrameCount_  = 0;
     uint64_t outputFrameCount_     = 0;
+    int      wgcRetryCount_        = 0;
+    double   lastWgcRetryMs_       = 0.0;
+    double   lastPwPollMs_         = 0.0;
+    std::string lastWgcDiag_;
 
     CompositorTelemetry telemetry_;
 };
