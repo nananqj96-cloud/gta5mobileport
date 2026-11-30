@@ -839,7 +839,7 @@ private:
         ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx_->VSSetShader(vsFullscreen_, nullptr, 0);
         ctx_->PSSetShader(psComposite_, nullptr, 0);
-        ctx_->PSSetConstantBuffers(0, 1, &cbComposite_);
+        ctx_->PSSetConstantBuffers(1, 1, &cbComposite_);
         ctx_->PSSetSamplers(0, 1, &smpLinear_);
 
         ID3D11ShaderResourceView* srvs[3] = {
@@ -966,7 +966,7 @@ float2 PSFlowSmooth(VSOut i) : SV_Target {
     return acc / max(wSum, 0.0001);
 }
 
-cbuffer CompositeCB : register(b0) {
+cbuffer CompositeCB : register(b1) {
     float invTexW;
     float invTexH;
     float interpT;
@@ -1071,7 +1071,7 @@ float4 PSComposite(VSOut i) : SV_Target {
         // 2. Brightness, Contrast & Gamma
         col = saturate((col - 0.5) * contrast + 0.5 + brightness);
         if (abs(gammaVal - 1.0) > 0.005) {
-            col = pow(max(col, float3(0.0, 0.0, 0.0)), gammaVal);
+            col = pow(max(col, float3(0.0001, 0.0001, 0.0001)), gammaVal);
         }
 
         // 3. Color Temperature (Warm Vice Sunset <-> Cool Miami Night)

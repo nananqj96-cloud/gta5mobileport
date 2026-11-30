@@ -58,6 +58,29 @@ jobs:
             }
           }
 
+      - name: Verify All Embedded HLSL FrameGen + ReShade Shaders with Windows SDK FXC
+        shell: pwsh
+        run: |
+          $src = Get-Content -Raw "pc-emulator\src\gpu_stream_compositor.h"
+          $m = [regex]::Match($src, 'R"HLSL\(([\s\S]*?)\)HLSL"')
+          if (-not $m.Success) { throw "Could not extract embedded HLSL block!" }
+          $hlslPath = "$env:TEMP\vicebox_fg_reshade.hlsl"
+          Set-Content -Path $hlslPath -Value $m.Groups[1].Value -Encoding ASCII
+          $targets = @(
+            @("VSMain",        "vs_5_0"),
+            @("PSBlit",        "ps_5_0"),
+            @("PSLuma",        "ps_5_0"),
+            @("PSOpticalFlow", "ps_5_0"),
+            @("PSFlowSmooth",  "ps_5_0"),
+            @("PSComposite",   "ps_5_0")
+          )
+          foreach ($t in $targets) {
+            Write-Host "[FXC] Compiling $($t[0]) ($($t[1]))..."
+            & fxc /nologo /O3 /T $t[1] /E $t[0] /Fo "$env:TEMP\$($t[0]).cso" $hlslPath
+            if ($LASTEXITCODE -ne 0) { throw "FXC failed on $($t[0]) ($($t[1]))!" }
+          }
+          Write-Host "[FXC] ALL 6 HLSL shaders compiled cleanly for D3D11 Shader Model 5.0!"
+
       - name: Build Standalone ViceBox-GTA6-Emulator.exe
         shell: pwsh
         run: |
