@@ -4000,7 +4000,23 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 if (curHwnd && curHwnd != capturedChiakiHwnd) {
                     capturedChiakiHwnd = curHwnd;
                     kbmEngine.SetTargetChiakiHwnd(curHwnd);
-                    if (compOk && exeHost.IsCompositorCaptureMode()) gpuCompositor.StartCapture(curHwnd);
+                    if (compOk && exeHost.IsCompositorCaptureMode()) {
+                        gpuCompositor.StartCapture(curHwnd);
+                        std::string diag = gpuCompositor.GetLastWgcDiagnostic();
+                        std::string extra = (!diag.empty() && diag != "OK") ? (" [" + diag + "]") : "";
+                        app.PushLog("[COMPOSITOR] Re-attached GPU capture (" + gpuCompositor.GetTelemetry().backendLabel + extra + ")");
+                    }
+                }
+                // Deadlock-free black-screen safety net (ZERO SetParent — uses borderless owned lock!):
+                // If neither WGC nor PrintWindow delivered a single video frame after 4.5s, show the
+                // borderless OpenGL surface flush inside Aetherix so the player NEVER gets audio-only black screen!
+                if (exeHost.IsCompositorCaptureMode() &&
+                    exeHost.GetDockedDurationMs() > 4500ULL &&
+                    !gpuCompositor.HasValidFrame()) {
+                    gpuCompositor.StopCapture();
+                    if (exeHost.SwitchToBorderlessDockedMode("No compositor frame after 4.5s — Direct Borderless Lock active")) {
+                        app.ShowToast("Switched to Direct Borderless Lock inside Aetherix for instant PS5 video!", Palette::Cyan);
+                    }
                 }
             }
 

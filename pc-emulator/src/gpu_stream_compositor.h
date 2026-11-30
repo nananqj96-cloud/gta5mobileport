@@ -639,6 +639,23 @@ private:
         if (!PrintWindow(targetHwnd_, pwDc_, 0x00000002)) {
             return false;
         }
+        // Reject pure-black GDI blank captures (e.g. hardware-decoded OpenGL surface not exposed to GDI)
+        // until at least one non-black video pixel is seen so WGC retry / borderless safety net stays active!
+        if (!hasDisplayedFrame_) {
+            const uint32_t* px = static_cast<const uint32_t*>(pwBits_);
+            bool anyNonBlack = false;
+            for (int sy = 1; sy <= 4 && !anyNonBlack; ++sy) {
+                int y = (h * sy) / 5;
+                for (int sx = 1; sx <= 4; ++sx) {
+                    int x = (w * sx) / 5;
+                    if ((px[y * w + x] & 0x00FFFFFFu) != 0u) {
+                        anyNonBlack = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyNonBlack) return false;
+        }
         if (!EnsureFrameResources(w, h)) return false;
         ctx_->UpdateSubresource(incomingTex_, 0, nullptr, pwBits_, static_cast<UINT>(w * 4), 0);
         return true;

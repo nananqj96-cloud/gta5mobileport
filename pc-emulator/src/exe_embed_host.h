@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <functional>
@@ -232,8 +233,10 @@ public:
                 return;
             }
 
-            bool allowFallback = (now - searchStartMs_) > 2200ULL;
-            HWND found = FindBestTargetWindow(allowFallback, nullptr);
+            // In GPU Compositor Mode (WGC), NEVER fall back to grabbing hidden/owned/tool windows!
+            // chiaki-ng connects to the PS5 in 3-5s before showing its real visible OpenGL stream window.
+            bool allowFallback = (!compositorCaptureMode_) && ((now - searchStartMs_) > 2200ULL);
+            HWND found = FindBestTargetWindow(allowFallback, nullptr, compositorCaptureMode_);
             if (found) {
                 if (settleDelayMs_ > 0) {
                     if (candidateHwnd_ != found) {
@@ -263,7 +266,7 @@ public:
             bool procDead = (!devCtrl_ || !devCtrl_->IsTargetAlive());
 
             if (winGone && !procDead) {
-                HWND replacement = FindBestTargetWindow(false, targetHwnd_);
+                HWND replacement = FindBestTargetWindow(false, targetHwnd_, compositorCaptureMode_);
                 if (replacement) {
                     if (onLog_) onLog_("[EMBED] Main window transitioned — seamlessly re-docking inside Aetherix...");
                     targetHwnd_ = nullptr;
@@ -285,29 +288,28 @@ public:
                 return;
             }
 
-            // Splash-screen / secondary main-window promotion during first 15 seconds
-            if (visible_ && (now - dockedAtMs_) < 15000ULL && (now - lastWatchdogMs_) >= 150ULL) {
-                HWND other = FindBestTargetWindow(false, targetHwnd_);
+            // Splash-screen / secondary main-window promotion during first 20 seconds
+            // NEVER hide `other` in compositor mode — chiaki-ng opens its real video stream window after connecting!
+            if (visible_ && (now - dockedAtMs_) < 20000ULL && (now - lastWatchdogMs_) >= 150ULL) {
+                HWND other = FindBestTargetWindow(false, targetHwnd_, compositorCaptureMode_);
                 if (other && other != targetHwnd_) {
                     RECT br{};
                     GetWindowRect(other, &br);
                     int bw = br.right - br.left;
                     int bh = br.bottom - br.top;
-                    if (origW_ < 560 || origH_ < 360 || (bw > origW_ + 80 && bh > origH_ + 80)) {
-                        if (onLog_) onLog_("[EMBED] Detected primary stream window — locking inside Aetherix...");
-                        ShowWindowAsync(targetHwnd_, SW_HIDE);
+                    bool curHidden = !IsWindowVisible(targetHwnd_);
+                    if (curHidden || origW_ < 560 || origH_ < 360 || (bw > origW_ + 80 && bh > origH_ + 80)) {
+                        if (onLog_) onLog_("[EMBED] Detected primary stream window — promoting inside Aetherix...");
                         targetHwnd_ = nullptr;
                         targetHwndAtomic_.store(nullptr);
                         DockWindow(other);
                         return;
-                    } else if (compositorCaptureMode_) {
-                        ShowWindowAsync(other, SW_HIDE);
                     }
                 }
             }
 
-            // Second async taskbar eviction 700ms after dock in case Qt6 re-registered its taskbar tab on stream start
-            if (compositorCaptureMode_ && !secondTaskbarEvictDone_ && (now - dockedAtMs_) >= 700ULL) {
+            // Async taskbar eviction 1200ms after dock (AFTER WGC CreateForWindow has already locked on!)
+            if (compositorCaptureMode_ && !secondTaskbarEvictDone_ && (now - dockedAtMs_) >= 1200ULL) {
                 secondTaskbarEvictDone_ = true;
                 RemoveFromWindowsTaskbarAsync(targetHwnd_);
             }
@@ -512,6 +514,7 @@ private:
         HWND containerHwnd = nullptr;
         HWND ignoreHwnd = nullptr;
         bool allowFallback = false;
+        bool wgcStrict = false;
         HWND bestHwnd = nullptr;
         int64_t bestScore = -1;
     };
@@ -556,20 +559,23 @@ private:
         if (IsIgnoredSystemClass(cls)) return TRUE;
 
         bool isConsole = (_wcsicmp(cls, L"ConsoleWindowClass") == 0);
-        if (isConsole && !ctx->allowFallback) return TRUE;
+        if (isConsole && (!ctx->allowFallback || ctx->wgcStrict)) return TRUE;
 
         bool vis = (IsWindowVisible(hwnd) != FALSE);
-        if (!vis && !ctx->allowFallback) return TRUE;
+        if (!vis && (!ctx->allowFallback || ctx->wgcStrict)) return TRUE;
+
+        if (ctx->wgcStrict && owner != nullptr) return TRUE;
 
         RECT rc{};
         if (!GetWindowRect(hwnd, &rc)) return TRUE;
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
-        if (w < 120 || h < 90) return TRUE;
+        if (ctx->wgcStrict ? (w < 320 || h < 180) : (w < 120 || h < 90)) return TRUE;
 
         if (owner != nullptr && (w < 480 || h < 270)) return TRUE;
 
         LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ctx->wgcStrict && (exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))) return TRUE;
         if ((exStyle & WS_EX_TOOLWINDOW) && !ctx->allowFallback) return TRUE;
 
         int64_t score = static_cast<int64_t>(w) * static_cast<int64_t>(h);
@@ -585,7 +591,7 @@ private:
         return TRUE;
     }
 
-    HWND FindBestTargetWindow(bool allowFallback, HWND ignoreHwnd) const {
+    HWND FindBestTargetWindow(bool allowFallback, HWND ignoreHwnd, bool wgcStrict = false) const {
         if (!devCtrl_) return nullptr;
         EnumSearchCtx ctx;
         ctx.pids = devCtrl_->GetTrackedPids();
@@ -594,6 +600,7 @@ private:
         ctx.containerHwnd = containerHwnd_;
         ctx.ignoreHwnd = ignoreHwnd;
         ctx.allowFallback = allowFallback;
+        ctx.wgcStrict = wgcStrict;
         EnumWindows(EnumWindowsSearchProc, reinterpret_cast<LPARAM>(&ctx));
         return ctx.bestHwnd;
     }
@@ -623,8 +630,10 @@ private:
         if (forWgcCompositor) {
             // CRITICAL FOR WINDOWS 10/11 WGC (IGraphicsCaptureItemInterop::CreateForWindow):
             // Windows REJECTS WS_EX_TOOLWINDOW and WS_EX_NOACTIVATE with E_INVALIDARG (0x80070057)!
-            // Keep them CLEAR here and rely on ITaskbarList::DeleteTab to hide taskbar + Alt+Tab!
+            // Setting WS_EX_APPWINDOW guarantees WGC accepts the borderless WS_POPUP window 100%,
+            // and detached-thread ITaskbarList::DeleteTab hides it from taskbar + Alt+Tab afterward!
             exStyle &= ~(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+            exStyle |= WS_EX_APPWINDOW;
         } else {
             exStyle &= ~static_cast<LONG_PTR>(WS_EX_APPWINDOW);
             exStyle |= WS_EX_TOOLWINDOW;
@@ -688,21 +697,33 @@ private:
 
         if (compositorCaptureMode_) {
             // Mode 0 (Aetherix GPU Compositor — 100% WGC-compliant & deadlock-free):
-            // Keep target as a borderless WS_POPUP | WS_VISIBLE top-level window WITHOUT
-            // WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE so WGC CreateForWindow returns S_OK on
-            // both Windows 10 & Windows 11. Remove from taskbar & Alt+Tab via detached-thread
-            // ITaskbarList::DeleteTab, and pin inset 8px strictly BEHIND Aetherix!
+            // Keep target as a visible, un-owned WS_POPUP | WS_VISIBLE + WS_EX_APPWINDOW
+            // top-level window so WGC CreateForWindow returns S_OK immediately on Win10 & Win11!
+            // Taskbar eviction runs 450ms later AFTER WGC has already locked on!
             childMode_ = false;
             ShowWindow(containerHwnd_, SW_HIDE);
             StripWindowChrome(hwnd, false, true);
-            RemoveFromWindowsTaskbarAsync(hwnd);
             secondTaskbarEvictDone_ = false;
             SyncCompositorBehindBounds(true);
             if (parentHwnd_ && IsWindow(parentHwnd_) && !IsIconic(parentHwnd_)) {
                 SetForegroundWindow(parentHwnd_);
                 SetFocus(parentHwnd_);
             }
-            if (onLog_) onLog_("[EMBED] Locked " + exeName_ + " inside Aetherix GPU Compositor (WGC Zero-Copy + FrameGen + ReShade + Dev HUD)");
+            if (onLog_) {
+                wchar_t clsW[96]{};
+                wchar_t ttlW[96]{};
+                GetClassNameW(hwnd, clsW, 96);
+                GetWindowTextW(hwnd, ttlW, 96);
+                char clsA[96]{}, ttlA[96]{};
+                WideCharToMultiByte(CP_UTF8, 0, clsW, -1, clsA, sizeof(clsA), nullptr, nullptr);
+                WideCharToMultiByte(CP_UTF8, 0, ttlW, -1, ttlA, sizeof(ttlA), nullptr, nullptr);
+                char info[320]{};
+                std::snprintf(info, sizeof(info),
+                    "[EMBED] Locked %s inside Aetherix GPU Compositor (cls=%s title=\"%s\" %dx%d vis=%d owner=%d)",
+                    exeName_.c_str(), clsA, ttlA, origW_, origH_,
+                    IsWindowVisible(hwnd) ? 1 : 0, GetWindow(hwnd, GW_OWNER) ? 1 : 0);
+                onLog_(info);
+            }
         } else {
             SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_SHOWWINDOW);
             ShowWindow(containerHwnd_, SW_SHOW);
@@ -790,13 +811,13 @@ private:
         bool dirtyStyle = ((style & (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MAXIMIZE)) != 0);
 
         if (compositorCaptureMode_) {
-            // Ensure WS_EX_TOOLWINDOW / WS_EX_NOACTIVATE stay CLEAR so WGC never drops to 0x0!
-            if ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED)) != 0) {
+            // Ensure WS_EX_TOOLWINDOW / WS_EX_NOACTIVATE stay CLEAR and WS_EX_APPWINDOW stays SET for WGC!
+            if ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED)) != 0 ||
+                (exStyle & WS_EX_APPWINDOW) == 0) {
                 dirtyStyle = true;
             }
             if (dirtyStyle) {
                 StripWindowChrome(targetHwnd_, false, true);
-                RemoveFromWindowsTaskbarAsync(targetHwnd_);
             }
             SyncCompositorBehindBounds(dirtyStyle);
             return;
