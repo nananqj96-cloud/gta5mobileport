@@ -760,7 +760,7 @@ public:
 
             ImGui::Spacing();
 
-            // 5 Clean Sub-Tabs
+            // 6 Clean Sub-Tabs
             if (ImGui::BeginTabBar("##UOverlayTabs")) {
                 if (ImGui::BeginTabItem("  Minecraft Mouse & KBM  ")) {
                     changed |= RenderKbmTab(cfg, kbm, boldFont, monoFont);
@@ -772,6 +772,10 @@ public:
                 }
                 if (ImGui::BeginTabItem("  ReShade FX  ")) {
                     changed |= RenderReshadeTab(cfg, boldFont, monoFont);
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem("  Aspect Ratio & Stretch  ")) {
+                    changed |= RenderAspectRatioTab(cfg, comp, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("  Dev Overlay Studio  ")) {
@@ -1765,6 +1769,258 @@ private:
                 consoleLines_.pop_front();
             }
         }
+    }
+
+    bool RenderAspectRatioTab(RealGta6OverlayConfig& cfg,
+                              const CompositorTelemetry& comp,
+                              ImFont* boldFont, ImFont* monoFont) {
+        bool changed = false;
+        ImGui::BeginChild("##AspectRatioChild", ImVec2(0, 0), false);
+        ImGui::Spacing();
+
+        if (boldFont) ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.18f, 0.90f, 1.00f, 1.0f),
+                           "ASPECT RATIO & SCREEN STRETCH  (HORIZONTAL OR VERTICAL — YOUR CHOICE)");
+        if (boldFont) ImGui::PopFont();
+        ImGui::TextColored(ImVec4(0.76f, 0.80f, 0.92f, 1.0f),
+                           "Stretch the PS5 screen horizontally (wide 4:3 / 5:4 / 16:10), vertically (tall / 9:16), or dial in custom H & V stretch in real time.");
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // 1-Click Presets
+        if (boldFont) ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.86f, 0.72f, 1.0f, 1.0f), "QUICK ASPECT & STRETCH PRESETS:");
+        if (boldFont) ImGui::PopFont();
+        ImGui::Spacing();
+
+        auto presetBtn = [&](const char* label, int presetId, ImVec4 activeCol) {
+            bool active = (cfg.aspectPreset == presetId);
+            ImGui::PushStyleColor(ImGuiCol_Button, active ? activeCol : ImVec4(0.10f, 0.11f, 0.22f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active
+                ? ImVec4(std::min(1.0f, activeCol.x * 1.16f), std::min(1.0f, activeCol.y * 1.16f), std::min(1.0f, activeCol.z * 1.16f), 1.0f)
+                : ImVec4(0.16f, 0.18f, 0.34f, 1.0f));
+            if (ImGui::Button(label, ImVec2(0.0f, 30.0f))) {
+                cfg.ApplyAspectPreset(presetId);
+                changed = true;
+            }
+            ImGui::PopStyleColor(2);
+        };
+
+        const ImVec4 cCyan   (0.12f, 0.56f, 0.72f, 1.0f);
+        const ImVec4 cViolet (0.44f, 0.24f, 0.86f, 1.0f);
+        const ImVec4 cPink   (0.72f, 0.20f, 0.54f, 1.0f);
+        const ImVec4 cGreen  (0.12f, 0.56f, 0.38f, 1.0f);
+
+        // Row 1: Native, Fill, & Horizontal Stretches
+        presetBtn("Native 16:9", 0, cGreen);
+        ImGui::SameLine();
+        presetBtn("Fill Window (No Bars)", 1, cCyan);
+        ImGui::SameLine();
+        presetBtn("4:3 Horizontal Stretch", 2, cViolet);
+        ImGui::SameLine();
+        presetBtn("5:4 Extra-Wide H", 3, cViolet);
+        ImGui::SameLine();
+        presetBtn("16:10 Subtle H", 4, cViolet);
+
+        // Row 2: Vertical Stretches & Cinema/Portrait
+        presetBtn("Vertical Stretch (Tall)", 5, cPink);
+        ImGui::SameLine();
+        presetBtn("21:9 Cinema Ultra", 6, cCyan);
+        ImGui::SameLine();
+        presetBtn("9:16 Portrait Vertical", 7, cPink);
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.32f, 0.14f, 0.22f, 0.95f));
+        if (ImGui::Button("Reset Default (16:9)", ImVec2(0.0f, 30.0f))) {
+            cfg.ApplyAspectPreset(0);
+            changed = true;
+        }
+        ImGui::PopStyleColor();
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Two-column layout: Left = Mode + Independent H/V Stretch Sliders, Right = Live Preview Diagram
+        if (ImGui::BeginTable("##AspectStudioTbl", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthStretch, 1.38f);
+            ImGui::TableSetupColumn("Preview",  ImGuiTableColumnFlags_WidthStretch, 1.00f);
+            ImGui::TableNextRow();
+
+            ImGui::TableSetColumnIndex(0);
+            {
+                if (boldFont) ImGui::PushFont(boldFont);
+                ImGui::TextColored(ImVec4(0.92f, 0.94f, 1.0f, 1.0f), "STRETCH STYLE (CHOOSE HOW SCREEN SCALES):");
+                if (boldFont) ImGui::PopFont();
+                ImGui::Spacing();
+
+                if (ImGui::RadioButton("Full Screen Stretch  (Zero Black Bars — classic stretched res)", cfg.aspectStretchMode == 0)) {
+                    cfg.aspectStretchMode = 0;
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                if (ImGui::RadioButton("Fit Aspect Frame  (Keep 100% Full PS5 HUD — never crops minimap)", cfg.aspectStretchMode == 1)) {
+                    cfg.aspectStretchMode = 1;
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // Horizontal Stretch Slider + quick nudges
+                if (boldFont) ImGui::PushFont(boldFont);
+                ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f), "HORIZONTAL STRETCH  (Left <-> Right):");
+                if (boldFont) ImGui::PopFont();
+                ImGui::SetNextItemWidth(-145.0f);
+                if (ImGui::SliderFloat("##AspectStretchX", &cfg.aspectStretchX, 0.40f, 2.00f, "%.2fx  (Horizontal)")) {
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("-##hx", ImVec2(32.0f, 0))) {
+                    cfg.aspectStretchX = std::clamp(cfg.aspectStretchX - 0.05f, 0.40f, 2.00f);
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("1.0x##hx1", ImVec2(48.0f, 0))) {
+                    cfg.aspectStretchX = 1.00f;
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("+##hxp", ImVec2(32.0f, 0))) {
+                    cfg.aspectStretchX = std::clamp(cfg.aspectStretchX + 0.05f, 0.40f, 2.00f);
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::TextDisabled("  > 1.00x stretches wider horizontally (4:3 = 1.33x)  |  < 1.00x narrows screen");
+
+                ImGui::Spacing();
+
+                // Vertical Stretch Slider + quick nudges
+                if (boldFont) ImGui::PushFont(boldFont);
+                ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.78f, 1.0f), "VERTICAL STRETCH  (Top <-> Bottom):");
+                if (boldFont) ImGui::PopFont();
+                ImGui::SetNextItemWidth(-145.0f);
+                if (ImGui::SliderFloat("##AspectStretchY", &cfg.aspectStretchY, 0.40f, 2.00f, "%.2fx  (Vertical)")) {
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("-##vy", ImVec2(32.0f, 0))) {
+                    cfg.aspectStretchY = std::clamp(cfg.aspectStretchY - 0.05f, 0.40f, 2.00f);
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("1.0x##vy1", ImVec2(48.0f, 0))) {
+                    cfg.aspectStretchY = 1.00f;
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("+##vyp", ImVec2(32.0f, 0))) {
+                    cfg.aspectStretchY = std::clamp(cfg.aspectStretchY + 0.05f, 0.40f, 2.00f);
+                    cfg.aspectPreset = 8;
+                    changed = true;
+                }
+                ImGui::TextDisabled("  > 1.00x stretches taller vertically  |  < 1.00x compresses height (21:9 cinema)");
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                if (ImGui::Checkbox("Apply Stretch to [F9] MP4 Recordings Too", &cfg.aspectApplyToRecording)) {
+                    changed = true;
+                }
+                ImGui::TextDisabled("  ON: Saved videos look identical to your stretched screen. OFF: Videos record clean 16:9.");
+            }
+
+            ImGui::TableSetColumnIndex(1);
+            {
+                if (boldFont) ImGui::PushFont(boldFont);
+                ImGui::TextColored(ImVec4(0.86f, 0.90f, 1.0f, 1.0f), "LIVE STRETCH PREVIEW:");
+                if (boldFont) ImGui::PopFont();
+                ImGui::Spacing();
+
+                const float availW = std::max(180.0f, ImGui::GetContentRegionAvail().x - 8.0f);
+                const float boxW = availW;
+                const float boxH = std::min(210.0f, boxW * (9.0f / 16.0f));
+                ImVec2 p0 = ImGui::GetCursorScreenPos();
+                ImVec2 p1(p0.x + boxW, p0.y + boxH);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+
+                // Monitor outer bezel (16:9 screen area)
+                dl->AddRectFilled(p0, p1, IM_COL32(8, 10, 20, 255), 8.0f);
+                dl->AddRect(p0, p1, IM_COL32(95, 110, 160, 200), 8.0f, 0, 1.5f);
+
+                const float sx = std::clamp(cfg.aspectStretchX, 0.40f, 2.00f);
+                const float sy = std::clamp(cfg.aspectStretchY, 0.40f, 2.00f);
+                const float srcAspect = (comp.sourceWidth > 0 && comp.sourceHeight > 0)
+                    ? (static_cast<float>(comp.sourceWidth) / static_cast<float>(comp.sourceHeight))
+                    : (16.0f / 9.0f);
+
+                float rw = boxW - 12.0f;
+                float rh = boxH - 12.0f;
+                if (cfg.aspectStretchMode == 0) {
+                    // Full screen mode: shrink box only if user squeezed <1.0, otherwise fill edge-to-edge!
+                    rw *= std::min(1.0f, sx);
+                    rh *= std::min(1.0f, sy);
+                } else {
+                    const float targetAspect = std::clamp(srcAspect * (sx / sy), 0.35f, 4.0f);
+                    const float boxAspect = rw / std::max(1.0f, rh);
+                    if (boxAspect > targetAspect) {
+                        rw = rh * targetAspect;
+                    } else {
+                        rh = rw / targetAspect;
+                    }
+                }
+                const float cx = (p0.x + p1.x) * 0.5f;
+                const float cy = (p0.y + p1.y) * 0.5f;
+                ImVec2 r0(cx - rw * 0.5f, cy - rh * 0.5f);
+                ImVec2 r1(cx + rw * 0.5f, cy + rh * 0.5f);
+
+                // Drawn game frame inside monitor
+                dl->AddRectFilled(r0, r1, IM_COL32(28, 72, 118, 220), 4.0f);
+                dl->AddRect(r0, r1, IM_COL32(46, 230, 255, 255), 4.0f, 0, 2.0f);
+
+                // Visualize character/aspect ellipse stretched proportionally by H vs V!
+                const float ellRx = std::clamp(22.0f * (sx / std::max(0.4f, sy)), 8.0f, rw * 0.38f);
+                const float ellRy = std::clamp(22.0f * (sy / std::max(0.4f, sx)), 8.0f, rh * 0.38f);
+                dl->AddLine(ImVec2(r0.x + 8.0f, cy), ImVec2(r1.x - 8.0f, cy), IM_COL32(120, 230, 255, 80), 1.0f);
+                dl->AddLine(ImVec2(cx, r0.y + 8.0f), ImVec2(cx, r1.y - 8.0f), IM_COL32(255, 110, 200, 80), 1.0f);
+                dl->AddRect(ImVec2(cx - ellRx, cy - ellRy), ImVec2(cx + ellRx, cy + ellRy),
+                            IM_COL32(255, 230, 110, 230), 6.0f, 0, 2.0f);
+
+                ImGui::Dummy(ImVec2(boxW, boxH + 6.0f));
+
+                // Numeric telemetry badge below preview
+                const float effRatio = srcAspect * (sx / sy);
+                if (monoFont) ImGui::PushFont(monoFont);
+                ImGui::TextColored(ImVec4(0.28f, 0.96f, 0.72f, 1.0f),
+                                   "Scale:  H %.2fx  x  V %.2fx", sx, sy);
+                ImGui::TextColored(ImVec4(0.80f, 0.86f, 0.98f, 1.0f),
+                                   "Effective Aspect:  %.2f : 1", effRatio);
+                ImGui::TextColored(ImVec4(0.72f, 0.76f, 0.90f, 1.0f),
+                                   "Mode: %s",
+                                   cfg.aspectStretchMode == 0 ? "Full Screen (No Bars)" : "Fit Frame (Full HUD)");
+                ImGui::TextColored(ImVec4(0.68f, 0.72f, 0.86f, 1.0f),
+                                   "Source: %dx%d  |  Rec: %s",
+                                   comp.sourceWidth > 0 ? comp.sourceWidth : 1920,
+                                   comp.sourceHeight > 0 ? comp.sourceHeight : 1080,
+                                   cfg.aspectApplyToRecording ? "Stretched" : "Native 16:9");
+                if (monoFont) ImGui::PopFont();
+            }
+
+            ImGui::EndTable();
+        }
+
+        ImGui::EndChild();
+        return changed;
     }
 
     static constexpr int kFtSamples = 72;

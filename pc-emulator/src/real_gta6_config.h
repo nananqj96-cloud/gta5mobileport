@@ -269,8 +269,55 @@ struct RealGta6OverlayConfig {
     int         recBitrateMbps    = 18;    // 6 .. 40
     bool        recIncludeOverlay = false;
 
+    // -------------------------------------------------------------------------
+    // 8. Aspect Ratio & Screen Stretch (Horizontal / Vertical User Choice!)
+    // -------------------------------------------------------------------------
+    int   aspectPreset           = 0;     // 0=Native 16:9, 1=Fill Window, 2=4:3 Wide (H), 3=5:4 Wide (H),
+                                          // 4=16:10 Wide (H), 5=Vertical Stretch (V), 6=21:9 Ultra, 7=9:16 Portrait, 8=Custom
+    int   aspectStretchMode      = 1;     // 0=Full Screen Stretch (Zero Black Bars), 1=Fit Aspect Frame (Keep Full HUD / No Crop)
+    float aspectStretchX         = 1.00f; // 0.40 .. 2.00 (Horizontal Stretch: >1.0 wider, <1.0 narrower)
+    float aspectStretchY         = 1.00f; // 0.40 .. 2.00 (Vertical Stretch: >1.0 taller, <1.0 shorter)
+    bool  aspectApplyToRecording = true;  // Apply custom stretch to MP4 recordings too
+
     RealGta6OverlayConfig() {
         ResetGta6Bindings();
+    }
+
+    void ApplyAspectPreset(int preset) {
+        aspectPreset = std::clamp(preset, 0, 8);
+        if (preset == 0) {        // Native 16:9
+            aspectStretchMode = 1;
+            aspectStretchX    = 1.00f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 1) { // Fill Window (Auto Stretch Edge-to-Edge)
+            aspectStretchMode = 0;
+            aspectStretchX    = 1.00f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 2) { // 4:3 Stretched (Horizontal Wide)
+            aspectStretchMode = 0;
+            aspectStretchX    = 1.333f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 3) { // 5:4 Stretched (Extra-Wide Horizontal)
+            aspectStretchMode = 0;
+            aspectStretchX    = 1.422f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 4) { // 16:10 Stretched (Subtle Horizontal)
+            aspectStretchMode = 0;
+            aspectStretchX    = 1.111f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 5) { // Vertical Stretch (Tall Full Screen)
+            aspectStretchMode = 0;
+            aspectStretchX    = 1.00f;
+            aspectStretchY    = 1.333f;
+        } else if (preset == 6) { // 21:9 Cinema / Ultrawide (Keep Full HUD)
+            aspectStretchMode = 1;
+            aspectStretchX    = 1.3125f;
+            aspectStretchY    = 1.00f;
+        } else if (preset == 7) { // 9:16 Vertical / Portrait (Keep Full HUD)
+            aspectStretchMode = 1;
+            aspectStretchX    = 0.5625f;
+            aspectStretchY    = 1.778f;
+        }
     }
 
     void ResetGta6Bindings() {
@@ -518,6 +565,11 @@ struct RealGta6OverlayConfig {
         f << "rec_fps=" << recFps << "\n";
         f << "rec_bitrate=" << recBitrateMbps << "\n";
         f << "rec_overlay=" << (recIncludeOverlay ? 1 : 0) << "\n";
+        f << "aspect_preset=" << aspectPreset << "\n";
+        f << "aspect_stretch_mode=" << aspectStretchMode << "\n";
+        f << "aspect_stretch_x=" << aspectStretchX << "\n";
+        f << "aspect_stretch_y=" << aspectStretchY << "\n";
+        f << "aspect_apply_rec=" << (aspectApplyToRecording ? 1 : 0) << "\n";
     }
 
     void Load() {
@@ -607,6 +659,11 @@ struct RealGta6OverlayConfig {
             else if (k == "rec_fps") recFps = (toInt(60) == 30) ? 30 : 60;
             else if (k == "rec_bitrate") recBitrateMbps = std::clamp(toInt(18), 6, 40);
             else if (k == "rec_overlay") recIncludeOverlay = toBool();
+            else if (k == "aspect_preset") aspectPreset = std::clamp(toInt(0), 0, 8);
+            else if (k == "aspect_stretch_mode") aspectStretchMode = std::clamp(toInt(0), 0, 1);
+            else if (k == "aspect_stretch_x") aspectStretchX = std::clamp(toFlt(1.00f), 0.40f, 2.00f);
+            else if (k == "aspect_stretch_y") aspectStretchY = std::clamp(toFlt(1.00f), 0.40f, 2.00f);
+            else if (k == "aspect_apply_rec") aspectApplyToRecording = toBool();
             else if (k.rfind("bind_", 0) == 0) {
                 std::string suffix = k.substr(5);
                 for (int i = 0; i < kPadActionCount; ++i) {

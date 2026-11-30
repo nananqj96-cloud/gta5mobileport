@@ -270,30 +270,59 @@ public:
     }
 
     /**
-     * Draws the final processed PS5 frame (with Frame Gen + ReShade FX) cleanly inside
-     * ViceBox X's viewport region on the main D3D11 backbuffer, preserving exact 16:9 aspect!
+     * Draws the final processed PS5 frame (with Frame Gen + ReShade FX + user-selected Aspect Ratio
+     * & Horizontal/Vertical Screen Stretch) cleanly inside Aetherix's viewport on the D3D11 backbuffer.
      */
     void RenderToViewport(ID3D11RenderTargetView* backbufferRtv,
                           int vpX, int vpY, int vpW, int vpH,
-                          int fullW, int fullH) {
+                          int fullW, int fullH,
+                          const RealGta6OverlayConfig& cfg) {
         if (!backbufferRtv || !outputSrv_ || texW_ <= 0 || texH_ <= 0 || vpW <= 0 || vpH <= 0) {
             return;
         }
 
-        // Aspect-fit cleanly inside the ViceBox X viewport area (zero stretching!)
-        float srcAspect = static_cast<float>(texW_) / static_cast<float>(texH_);
-        float dstAspect = static_cast<float>(vpW) / static_cast<float>(vpH);
+        const float srcAspect = static_cast<float>(texW_) / static_cast<float>(texH_);
+        const float dstAspect = static_cast<float>(vpW) / static_cast<float>(vpH);
+        const float sx = std::clamp(cfg.aspectStretchX, 0.40f, 2.00f);
+        const float sy = std::clamp(cfg.aspectStretchY, 0.40f, 2.00f);
+
         float drawW = static_cast<float>(vpW);
         float drawH = static_cast<float>(vpH);
         float drawX = static_cast<float>(vpX);
         float drawY = static_cast<float>(vpY);
-        if (dstAspect > srcAspect) {
-            drawW = drawH * srcAspect;
-            drawX = static_cast<float>(vpX) + (static_cast<float>(vpW) - drawW) * 0.5f;
+        float blitUvX = 1.0f;
+        float blitUvY = 1.0f;
+
+        if (cfg.aspectStretchMode == 0) {
+            // Mode 0: Full Screen Stretch (Edge-to-Edge, Zero Black Bars!)
+            // If aspectApplyToRecording is ON, PSComposite already baked (sx, sy) into outputTex_
+            if (!cfg.aspectApplyToRecording) {
+                blitUvX = sx;
+                blitUvY = sy;
+            }
         } else {
-            drawH = drawW / srcAspect;
-            drawY = static_cast<float>(vpY) + (static_cast<float>(vpH) - drawH) * 0.5f;
+            // Mode 1: Fit Aspect Frame (Keep 100% Full PS5 HUD, Zero Crop!)
+            const float targetAspect = std::clamp(srcAspect * (sx / sy), 0.35f, 4.0f);
+            if (dstAspect > targetAspect) {
+                drawW = drawH * targetAspect;
+                drawX = static_cast<float>(vpX) + (static_cast<float>(vpW) - drawW) * 0.5f;
+            } else {
+                drawH = drawW / targetAspect;
+                drawY = static_cast<float>(vpY) + (static_cast<float>(vpH) - drawH) * 0.5f;
+            }
+            if (cfg.aspectApplyToRecording) {
+                // Undo outputTex_'s internal recording letterbox/pillarbox so ultrawide monitors never windowbox!
+                const float compX = std::min(1.0f, targetAspect / srcAspect);
+                const float compY = std::min(1.0f, srcAspect / targetAspect);
+                blitUvX = 1.0f / std::max(0.1f, compX);
+                blitUvY = 1.0f / std::max(0.1f, compY);
+            }
         }
+
+        CompositeConstants blitCb{};
+        blitCb.uvScaleX = blitUvX;
+        blitCb.uvScaleY = blitUvY;
+        ctx_->UpdateSubresource(cbComposite_, 0, nullptr, &blitCb, 0, 0);
 
         // Save/restore minimal D3D11 pipeline state so ImGui renders cleanly right after!
         D3D11_VIEWPORT vp{};
@@ -314,6 +343,7 @@ public:
         ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx_->VSSetShader(vsFullscreen_, nullptr, 0);
         ctx_->PSSetShader(psBlit_, nullptr, 0);
+        ctx_->PSSetConstantBuffers(1, 1, &cbComposite_);
         ctx_->PSSetSamplers(0, 1, &smpLinear_);
         ctx_->PSSetShaderResources(0, 1, &outputSrv_);
         ctx_->Draw(3, 0);
@@ -831,7 +861,9 @@ private:
         float acesStrength;   // 0.0 .. 1.0
 
         float vignette;       // 0.0 .. 1.0
-        float pad0, pad1, pad2;
+        float uvScaleX;       // >1.0 horizontal stretch, <1.0 horizontal squeeze
+        float uvScaleY;       // >1.0 vertical stretch, <1.0 vertical squeeze
+        float pad2;
     };
 
     void RunOpticalFlowPasses(const RealGta6OverlayConfig& cfg) {
@@ -914,6 +946,23 @@ private:
         cc.acesStrength  = (cfg.reshadeEnabled && cfg.fxAcesEnabled) ? cfg.fxAcesStrength : 0.0f;
         cc.vignette      = (cfg.reshadeEnabled && cfg.fxVignetteEnabled) ? cfg.fxVignette : 0.0f;
 
+        // Apply custom Horizontal/Vertical stretch into outputTex_ if user wants recordings to match!
+        cc.uvScaleX = 1.0f;
+        cc.uvScaleY = 1.0f;
+        if (cfg.aspectApplyToRecording) {
+            const float sx = std::clamp(cfg.aspectStretchX, 0.40f, 2.00f);
+            const float sy = std::clamp(cfg.aspectStretchY, 0.40f, 2.00f);
+            if (cfg.aspectStretchMode == 0) {
+                cc.uvScaleX = sx;
+                cc.uvScaleY = sy;
+            } else {
+                const float srcAspect = static_cast<float>(texW_) / static_cast<float>(std::max(1, texH_));
+                const float targetAspect = std::clamp(srcAspect * (sx / sy), 0.35f, 4.0f);
+                cc.uvScaleX = std::min(1.0f, targetAspect / srcAspect);
+                cc.uvScaleY = std::min(1.0f, srcAspect / targetAspect);
+            }
+        }
+
         ctx_->UpdateSubresource(cbComposite_, 0, nullptr, &cc, 0, 0);
 
         D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(texW_), static_cast<float>(texH_), 0.0f, 1.0f };
@@ -960,21 +1009,54 @@ Texture2D    gTex0 : register(t0);
 Texture2D    gTex1 : register(t1);
 Texture2D    gFlow : register(t2);
 
-float4 PSBlit(VSOut i) : SV_Target {
-    return float4(gTex0.Sample(gSmp, i.uv).rgb, 1.0);
-}
-
-float PSLuma(VSOut i) : SV_Target {
-    float3 c = gTex0.Sample(gSmp, i.uv).rgb;
-    return dot(c, float3(0.2126, 0.7152, 0.0722));
-}
-
 cbuffer FlowCB : register(b0) {
     float invFlowW;
     float invFlowH;
     float searchRadius;
     float stepSize;
 };
+
+cbuffer CompositeCB : register(b1) {
+    float invTexW;
+    float invTexH;
+    float interpT;
+    float fgStrength;
+
+    float fgHudProtect;
+    float splitCompare;
+    float splitPos;
+    float reshadeMaster;
+
+    float casStrength;
+    float vibrance;
+    float saturation;
+    float contrast;
+
+    float brightness;
+    float gammaVal;
+    float temperature;
+    float acesStrength;
+
+    float vignette;
+    float uvScaleX;
+    float uvScaleY;
+    float pad2;
+};
+
+float4 PSBlit(VSOut i) : SV_Target {
+    float sx = max(uvScaleX, 0.1);
+    float sy = max(uvScaleY, 0.1);
+    float2 suv = (i.uv - 0.5) / float2(sx, sy) + 0.5;
+    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    return float4(gTex0.Sample(gSmp, suv).rgb, 1.0);
+}
+
+float PSLuma(VSOut i) : SV_Target {
+    float3 c = gTex0.Sample(gSmp, i.uv).rgb;
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
 
 // Lightweight 3x3-patch Block-Matching SAD Optical Flow + 1px refinement (GTX 1050 <0.8ms)
 float BlockSad(float2 uvPrev, float2 uvCurr, float2 px) {
@@ -1053,31 +1135,6 @@ float2 PSFlowSmooth(VSOut i) : SV_Target {
     return acc / max(wSum, 0.0001);
 }
 
-cbuffer CompositeCB : register(b1) {
-    float invTexW;
-    float invTexH;
-    float interpT;
-    float fgStrength;
-
-    float fgHudProtect;
-    float splitCompare;
-    float splitPos;
-    float reshadeMaster;
-
-    float casStrength;
-    float vibrance;
-    float saturation;
-    float contrast;
-
-    float brightness;
-    float gammaVal;
-    float temperature;
-    float acesStrength;
-
-    float vignette;
-    float pad0, pad1, pad2;
-};
-
 float3 SampleInterpColor(float2 uv, float t, float strength, float hudProt) {
     float3 currRaw = gTex1.SampleLevel(gSmp, uv, 0).rgb;
     if (t >= 0.99 || strength <= 0.001) {
@@ -1145,14 +1202,21 @@ float4 PSComposite(VSOut i) : SV_Target {
         return float4(0.0, 0.92, 1.0, 1.0); // Crisp Vice Cyan divider line
     }
 
+    float sx = max(uvScaleX, 0.1);
+    float sy = max(uvScaleY, 0.1);
+    float2 suv = (i.uv - 0.5) / float2(sx, sy) + 0.5;
+    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+
     float useT   = leftRawSide ? 1.0 : interpT;
     float useFg  = leftRawSide ? 0.0 : fgStrength;
-    float3 col   = SampleInterpColor(i.uv, useT, useFg, fgHudProtect);
+    float3 col   = SampleInterpColor(suv, useT, useFg, fgHudProtect);
 
     if (!leftRawSide && reshadeMaster > 0.5) {
         // 1. AMD FidelityFX CAS Contrast Adaptive Sharpening
         if (casStrength > 0.001) {
-            col = ApplyCAS(i.uv, col, casStrength, useT, useFg, fgHudProtect);
+            col = ApplyCAS(suv, col, casStrength, useT, useFg, fgHudProtect);
         }
 
         // 2. Brightness, Contrast & Gamma

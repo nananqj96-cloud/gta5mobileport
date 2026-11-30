@@ -4385,7 +4385,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             const int topOff = ActiveViewportTopOffset();
             const int bbW = std::max(1, static_cast<int>(disp.x));
             const int bbH = std::max(1, static_cast<int>(disp.y));
-            gpuCompositor.RenderToViewport(g_mainRenderTargetView, 0, topOff, bbW, std::max(1, bbH - topOff), bbW, bbH);
+            gpuCompositor.RenderToViewport(g_mainRenderTargetView, 0, topOff, bbW, std::max(1, bbH - topOff), bbW, bbH, overlayCfg);
             if (mediaRecorder.IsRecording()) {
                 mediaRecorder.SubmitVideoFrame(g_pd3dDeviceContext, gpuCompositor.GetOutputTexture());
             }
