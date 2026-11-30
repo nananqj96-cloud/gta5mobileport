@@ -34,6 +34,7 @@
 #include "ps5_protocol.h"
 #include "dev_overlay.h"
 #include "exe_embed_host.h"
+#include "real_gta6_config.h"
 
 namespace vicebox {
 
@@ -240,7 +241,7 @@ public:
         if (onProgress) onProgress(0.02f, "Downloading official chiaki-ng v1.10.1 from GitHub Releases (~113 MB)...");
 
         HINTERNET hSess = WinHttpOpen(
-            L"ViceBoxX-ChiakiInstaller/3.3",
+            L"ViceBoxX-ChiakiInstaller/3.4",
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSess) {
@@ -514,6 +515,8 @@ public:
             regSetRawStr(hkSet, L"window_type", L"Adjust Manually");
             regSetRawStr(hkSet, L"fullscreen_doubleclick", L"false");
             regSetRawStr(hkSet, L"disconnect_action", cfg.sleepOnDisconnect ? L"sleep" : L"nothing");
+            regSetRawStr(hkSet, L"keyboard_enabled", L"true");
+            regSetRawStr(hkSet, L"mouse_touch_enabled", L"false");
 
             int gx = static_cast<int>(initialViewportRect.left);
             int gy = static_cast<int>(initialViewportRect.top);
@@ -524,6 +527,22 @@ public:
             regSetRawStr(hkSet, L"geometry", geomBuf);
             regSetRawStr(hkSet, L"stream_geometry", geomBuf);
             RegCloseKey(hkSet);
+        }
+
+        // Write collision-free internal keymap for ViceBox X's Zero-Driver KBM->Controller Bridge
+        // (avoids S/Z/M/O/Q/F11 so Ctrl+Key never triggers chiaki-ng shortcuts!)
+        HKEY hkKm = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Chiaki\\Chiaki-vicebox_gta6\\keymap",
+                            0, nullptr, 0, KEY_WRITE, nullptr, &hkKm, nullptr) == ERROR_SUCCESS) {
+            for (int i = 0; i < kPadActionCount; ++i) {
+                const auto& m = GetPadActionMeta(static_cast<PadAction>(i));
+                regSetRawStr(hkKm, Utf8ToWideLocal(m.chiakiRegKey).c_str(), Utf8ToWideLocal(m.chiakiQtName));
+            }
+            regSetRawStr(hkKm, L"right_stick_up",    L"PgUp");
+            regSetRawStr(hkKm, L"right_stick_down",  L"PgDown");
+            regSetRawStr(hkKm, L"right_stick_left",  L"N");
+            regSetRawStr(hkKm, L"right_stick_right", L"V");
+            RegCloseKey(hkKm);
         }
 
         HKEY hkPl = nullptr;

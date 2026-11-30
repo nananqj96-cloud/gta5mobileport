@@ -140,7 +140,7 @@ public:
      * settleDelayMs lets Qt6/OpenGL windows finish creating their swapchain before SetParent.
      */
     void BeginAttach(DevTargetController* devCtrl, int topOffsetPx, int parentW, int parentH,
-                     int settleDelayMs = 0) {
+                     int settleDelayMs = 0, bool compositorCaptureMode = false) {
         DetachWindowOnly();
         devCtrl_ = devCtrl;
         topOffsetPx_ = topOffsetPx;
@@ -151,14 +151,18 @@ public:
         state_ = State::Searching;
         visible_ = false;
         settleDelayMs_ = std::max(0, settleDelayMs);
+        compositorCaptureMode_ = compositorCaptureMode;
         candidateHwnd_ = nullptr;
         candidateFirstSeenMs_ = 0;
         searchStartMs_ = GetTickCount64();
         dockedAtMs_ = 0;
         lastWatchdogMs_ = 0;
         childMode_ = false;
-        if (onLog_) onLog_("[EMBED] Waiting for window of " + exeName_ + " to dock inside ViceBox X viewport...");
+        if (onLog_) onLog_("[EMBED] Waiting for window of " + exeName_ +
+                           (compositorCaptureMode_ ? " to attach to ViceBox X GPU Compositor..." : " to dock inside ViceBox X viewport..."));
     }
+
+    bool IsCompositorCaptureMode() const { return compositorCaptureMode_; }
 
     /**
      * Called once per frame on the main Win32 UI thread.
@@ -259,11 +263,15 @@ public:
             // to restore borders, maximize, go fullscreen, or detach to the desktop!
             if ((now - lastWatchdogMs_) >= 100ULL) {
                 lastWatchdogMs_ = now;
-                if (visible_) {
+                if (compositorCaptureMode_) {
+                    EnforceStrippedChromeAndBounds();
+                } else if (visible_) {
                     EnforceStrippedChromeAndBounds();
                 } else if (!childMode_ && IsWindowVisible(targetHwnd_)) {
                     ShowWindowAsync(targetHwnd_, SW_HIDE);
                 }
+            } else if (compositorCaptureMode_) {
+                SyncCompositorBehindBounds();
             } else if (visible_ && !childMode_) {
                 SyncDockedOwnerBounds();
             }
@@ -276,6 +284,14 @@ public:
         parentH_ = std::max(1, parentH);
         if (!IsEmbedded() || !containerHwnd_) return;
         visible_ = true;
+        if (compositorCaptureMode_) {
+            ShowWindow(containerHwnd_, SW_HIDE);
+            EnforceStrippedChromeAndBounds();
+            if (parentHwnd_ && IsWindow(parentHwnd_)) {
+                SetFocus(parentHwnd_);
+            }
+            return;
+        }
         int w = std::max(1, parentW_);
         int h = std::max(1, parentH_ - topOffsetPx_);
         SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_SHOWWINDOW);
@@ -292,6 +308,14 @@ public:
         if (containerHwnd_ && IsWindow(containerHwnd_)) {
             ShowWindow(containerHwnd_, SW_HIDE);
         }
+        if (compositorCaptureMode_) {
+            // Keep chiaki.exe pinned strictly behind ViceBox X so WGC capture stays live seamlessly!
+            SyncCompositorBehindBounds();
+            if (parentHwnd_ && IsWindow(parentHwnd_)) {
+                SetFocus(parentHwnd_);
+            }
+            return;
+        }
         if (targetHwnd_ && IsWindow(targetHwnd_) && !childMode_) {
             ShowWindowAsync(targetHwnd_, SW_HIDE);
         }
@@ -307,6 +331,10 @@ public:
         if (!containerHwnd_ || !IsWindow(containerHwnd_)) return;
         int w = std::max(1, parentW_);
         int h = std::max(1, parentH_ - topOffsetPx_);
+        if (compositorCaptureMode_) {
+            if (IsEmbedded()) EnforceStrippedChromeAndBounds();
+            return;
+        }
         MoveWindow(containerHwnd_, 0, topOffsetPx_, w, h, TRUE);
         if (visible_ && IsEmbedded()) {
             EnforceStrippedChromeAndBounds();
@@ -314,7 +342,10 @@ public:
     }
 
     void NotifyParentMoved() {
-        if (visible_ && IsEmbedded() && !childMode_) {
+        if (!IsEmbedded()) return;
+        if (compositorCaptureMode_) {
+            SyncCompositorBehindBounds();
+        } else if (visible_ && !childMode_) {
             SyncDockedOwnerBounds();
         }
     }
@@ -529,29 +560,49 @@ private:
         int cx = 0, cy = 0, cw = w, ch = h;
         ComputeChildTargetRect(w, h, cx, cy, cw, ch);
 
-        SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_SHOWWINDOW);
-        ShowWindow(containerHwnd_, SW_SHOW);
-
-        // Mode 1: True Win32 SetParent child embedding inside ViceBox X's viewport!
-        // Follow MSDN order: SetParent first, then set WS_CHILD & clear WS_POPUP/chrome, then SWP_FRAMECHANGED!
-        SetLastError(0);
-        SetParent(hwnd, containerHwnd_);
-
-        if (GetAncestor(hwnd, GA_PARENT) == containerHwnd_) {
-            childMode_ = true;
-            StripWindowChrome(hwnd, true);
-            SetWindowPos(hwnd, HWND_TOP, cx, cy, cw, ch,
-                         SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-            PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cw, ch));
-            SetFocus(hwnd);
-            if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " directly INSIDE ViceBox X window (true WS_CHILD HWND, zero separate window)");
-        } else {
-            // Mode 2 Fallback: Seamless borderless owned docking locked to container screen rect
+        if (compositorCaptureMode_) {
+            // Mode 0 (Real GTA 6 GPU Compositor): Keep target as a borderless, no-taskbar,
+            // non-activating top-level HWND positioned strictly BEHIND parentHwnd_ inside ViceBox X's
+            // exact viewport rect so Windows.Graphics.Capture grabs its GPU surface at 60Hz with zero copy,
+            // while ViceBox X's own D3D11 SwapChain renders Frame Gen + ReShade + Dev HUD + U-key GUI on top!
             childMode_ = false;
+            ShowWindow(containerHwnd_, SW_HIDE);
             StripWindowChrome(hwnd, false);
-            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(parentHwnd_));
-            SyncDockedOwnerBounds();
-            if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " flush inside ViceBox X window (borderless owned fallback)");
+            LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            ex &= ~WS_EX_APPWINDOW;
+            ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            SyncCompositorBehindBounds();
+            if (parentHwnd_ && IsWindow(parentHwnd_)) {
+                SetForegroundWindow(parentHwnd_);
+                SetFocus(parentHwnd_);
+            }
+            if (onLog_) onLog_("[EMBED] Attached " + exeName_ + " to ViceBox X GPU Compositor (FrameGen + ReShade + In-Window HUD active)");
+        } else {
+            SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_SHOWWINDOW);
+            ShowWindow(containerHwnd_, SW_SHOW);
+
+            // Mode 1: True Win32 SetParent child embedding inside ViceBox X's viewport!
+            // Follow MSDN order: SetParent first, then set WS_CHILD & clear WS_POPUP/chrome, then SWP_FRAMECHANGED!
+            SetLastError(0);
+            SetParent(hwnd, containerHwnd_);
+
+            if (GetAncestor(hwnd, GA_PARENT) == containerHwnd_) {
+                childMode_ = true;
+                StripWindowChrome(hwnd, true);
+                SetWindowPos(hwnd, HWND_TOP, cx, cy, cw, ch,
+                             SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cw, ch));
+                SetFocus(hwnd);
+                if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " directly INSIDE ViceBox X window (true WS_CHILD HWND, zero separate window)");
+            } else {
+                // Mode 2 Fallback: Seamless borderless owned docking locked to container screen rect
+                childMode_ = false;
+                StripWindowChrome(hwnd, false);
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(parentHwnd_));
+                SyncDockedOwnerBounds();
+                if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " flush inside ViceBox X window (borderless owned fallback)");
+            }
         }
 
         state_ = State::Embedded;
@@ -560,6 +611,26 @@ private:
         lastWatchdogMs_ = dockedAtMs_;
 
         if (onDocked_) onDocked_(exeName_);
+    }
+
+    void SyncCompositorBehindBounds() {
+        if (!targetHwnd_ || !IsWindow(targetHwnd_) || !parentHwnd_ || !IsWindow(parentHwnd_)) return;
+        if (IsIconic(parentHwnd_)) {
+            if (!IsIconic(targetHwnd_)) ShowWindowAsync(targetHwnd_, SW_SHOWMINNOACTIVE);
+            return;
+        }
+        if (IsIconic(targetHwnd_)) {
+            ShowWindowAsync(targetHwnd_, SW_SHOWNOACTIVATE);
+        }
+        RECT vp = GetViewportScreenRect(topOffsetPx_);
+        // Shrink by 2px inset so chiaki.exe edges NEVER peek around rounded ViceBox X borders!
+        int x = vp.left + 2;
+        int y = vp.top + 2;
+        int w = std::max(320, static_cast<int>(vp.right - vp.left) - 4);
+        int h = std::max(180, static_cast<int>(vp.bottom - vp.top) - 4);
+        // hWndInsertAfter = parentHwnd_ guarantees targetHwnd_ stays immediately BEHIND ViceBox X!
+        SetWindowPos(targetHwnd_, parentHwnd_, x, y, w, h,
+                     SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     void EnforceStrippedChromeAndBounds() {
@@ -575,6 +646,21 @@ private:
         bool dirtyStyle = ((style & (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MAXIMIZE)) != 0) ||
                           ((exStyle & WS_EX_APPWINDOW) != 0) ||
                           (GetMenu(targetHwnd_) != nullptr);
+
+        if (compositorCaptureMode_) {
+            if ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) {
+                dirtyStyle = true;
+            }
+            if (dirtyStyle) {
+                StripWindowChrome(targetHwnd_, false);
+                LONG_PTR ex = GetWindowLongPtrW(targetHwnd_, GWL_EXSTYLE);
+                ex &= ~WS_EX_APPWINDOW;
+                ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+                SetWindowLongPtrW(targetHwnd_, GWL_EXSTYLE, ex);
+            }
+            SyncCompositorBehindBounds();
+            return;
+        }
 
         if (childMode_) {
             if (GetAncestor(targetHwnd_, GA_PARENT) != containerHwnd_) {
@@ -636,6 +722,7 @@ private:
         targetHwndAtomic_.store(nullptr);
         candidateHwnd_ = nullptr;
         childMode_ = false;
+        compositorCaptureMode_ = false;
         visible_ = false;
         lostWinAtMs_ = 0;
         if (containerHwnd_ && IsWindow(containerHwnd_)) {
@@ -665,6 +752,7 @@ private:
     bool visible_ = false;
     bool supersample720p_ = false;
     bool childMode_ = false;
+    bool compositorCaptureMode_ = false;
     int topOffsetPx_ = 54;
     int parentW_ = 1280;
     int parentH_ = 720;

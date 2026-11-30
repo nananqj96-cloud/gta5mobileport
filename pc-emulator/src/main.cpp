@@ -22,6 +22,11 @@
 #include "webview_host.h"
 #include "exe_embed_host.h"
 #include "ps5_wizard_ui.h"
+#include "real_gta6_config.h"
+#include "gpu_stream_compositor.h"
+#include "kbm_controller.h"
+#include "media_recorder.h"
+#include "real_gta6_overlay_ui.h"
 #include "ui_draw.h"
 
 #include <algorithm>
@@ -66,9 +71,13 @@ static float g_NavLeftX = 300.0f;
 static float g_NavRightX = 820.0f;
 static float g_RightControlsMinX = 880.0f;
 
-// Embedded WebView2 Viewport Host, Embedded .EXE Host (fitanyexe) & Borderless Fullscreen State
-static vicebox::EmbeddedViewportHost* g_ViewportHost = nullptr;
-static vicebox::EmbeddedExeHost*      g_ExeHost      = nullptr;
+// Embedded WebView2 Viewport Host, Embedded .EXE Host (fitanyexe) & v3.4 Real GTA 6 Pipeline State
+static vicebox::EmbeddedViewportHost*     g_ViewportHost = nullptr;
+static vicebox::EmbeddedExeHost*          g_ExeHost      = nullptr;
+static vicebox::KbmControllerEngine*      g_KbmEngine    = nullptr;
+static vicebox::RealGta6OverlayConfig*    g_OverlayCfg   = nullptr;
+static vicebox::RealGta6OverlayUi*        g_OverlayUi    = nullptr;
+static bool g_IsRealGta6Live = false;
 static bool g_BorderlessFs = false;
 static WINDOWPLACEMENT g_PrevPlacement = { sizeof(WINDOWPLACEMENT) };
 
@@ -166,7 +175,7 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
     sd.Windowed = TRUE;
     sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
-    UINT createFlags = 0;
+    UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     D3D_FEATURE_LEVEL featureLevel;
     const D3D_FEATURE_LEVEL featureLevels[2] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
 
@@ -209,6 +218,32 @@ static void CleanupDeviceD3D() {
 
 // ==================== WIN32 FRAMELESS WNDPROC ====================
 static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_INPUT) {
+        if (g_KbmEngine) g_KbmEngine->OnRawInput(lParam);
+        return 0;
+    }
+    if (msg == WM_SETCURSOR && g_KbmEngine && g_KbmEngine->IsMouseLocked()) {
+        SetCursor(nullptr);
+        return TRUE;
+    }
+    if (msg == WM_KILLFOCUS || msg == WM_ACTIVATEAPP) {
+        if (msg == WM_KILLFOCUS || wParam == FALSE) {
+            if (g_KbmEngine && g_KbmEngine->IsMouseLocked()) {
+                g_KbmEngine->SetMouseLocked(false);
+            }
+        }
+    }
+    if (msg == WM_LBUTTONDOWN && g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
+        if (g_OverlayCfg->kbmEnabled && g_OverlayCfg->kbmAutoCaptureMouse &&
+            !g_OverlayUi->IsOpen() && !g_KbmEngine->IsMouseLocked()) {
+            int clickY = GET_Y_LPARAM(lParam);
+            if (clickY >= ActiveViewportTopOffset()) {
+                g_KbmEngine->SetMouseLocked(true);
+                return 0;
+            }
+        }
+    }
+
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
         return true;
 
@@ -583,6 +618,11 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                             SharedEmulatorState& shared, std::mutex& sharedMu,
                             EmbeddedViewportHost& viewportHost, EmbeddedExeHost& exeHost,
                             RealGta6Controller& realGta6,
+                            GpuStreamCompositor& gpuCompositor,
+                            RealGta6OverlayConfig& overlayCfg,
+                            RealGta6OverlayUi& overlayUi,
+                            KbmControllerEngine& kbmEngine,
+                            ViceBoxMediaRecorder& mediaRecorder,
                             float winW, float dt, float time) {
     if (g_BorderlessFs) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -599,49 +639,55 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
 
     const bool anyLiveViewport = viewportHost.IsVisible() || exeHost.IsVisible();
     const bool isPs5StreamLive = exeHost.IsVisible() && realGta6.IsSessionActive();
+    const bool pcPort = overlayCfg.pcPortShowcaseMode;
 
     // Left: ViceBox X Logo + Brand Title
     DrawViceBoxLogo(dl, ImVec2(28.0f, 27.0f), 13.5f, time, 1.0f);
     ImGui::PushFont(fonts.bold);
-    dl->AddText(ImVec2(50.0f, 11.0f), ColAlpha(Palette::TextHi, 1.0f), "VICEBOX X");
+    dl->AddText(ImVec2(50.0f, 11.0f), ColAlpha(Palette::TextHi, 1.0f),
+                (isPs5StreamLive && pcPort) ? "GRAND THEFT AUTO VI" : "VICEBOX X");
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
     const char* subHdr = isPs5StreamLive
-        ? "REAL GTA 6 · PS5 LIVE  //  v3.3"
+        ? (pcPort ? "PC PORT  ·  RAGE 9 DX12  //  v3.4" : "REAL GTA 6 · PS5 LIVE  //  v3.4")
         : (exeHost.IsVisible()
-               ? "EMBEDDED .EXE VIEWPORT  //  v3.3"
-               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.3"
-                                           : "PS5 · REAL GTA 6 · XBOX  //  v3.3"));
+               ? "EMBEDDED .EXE VIEWPORT  //  v3.4"
+               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.4"
+                                           : (pcPort ? "GTA VI PC PORT · CONSOLES  //  v3.4"
+                                                     : "PS5 · REAL GTA 6 · XBOX  //  v3.4")));
     dl->AddText(ImVec2(50.0f, 30.0f), ColAlpha(Palette::TextDim, 0.95f), subHdr);
     ImGui::PopFont();
 
     // Center Controls:
-    //   1) Clean 4-button PS5 Live Stream toolbar when Real GTA 6 is streaming in-window (NO fake console buttons!)
+    //   1) v3.4 Real GTA 6 Live Toolbar (Menu [U], Dev HUD, Rec, Fullscreen, Disconnect/Exit)
     //   2) Console / fitanyexe viewport toolbar when WebView2 or fitanyexe is live
     //   3) Top-level Dashboard Tabs: EMULATORS | REAL GTA 6 | CONFIG | LOG [| DEVELOPER]
     if (app.screen == AppScreen::Dashboard && isPs5StreamLive) {
         struct Ps5Btn { const char* id; const char* lbl; float w; ImVec4 col; int action; };
-        const Ps5Btn btns[4] = {
-            { "##ps5_back",  "< REAL GTA 6", 118.0f, Palette::TextMid, 0 },
-            { "##ps5_stats", app.config.realGta6ShowStats ? "STATS: ON" : "STATS: OFF", 92.0f, Palette::Cyan, 1 },
-            { "##ps5_full",  "FULLSCREEN",   98.0f, kDevGold, 2 },
-            { "##ps5_disc",  "DISCONNECT PS5", 122.0f, ImVec4(0.95f, 0.24f, 0.34f, 1.0f), 3 }
+        const bool isRec = mediaRecorder.IsRecording();
+        const Ps5Btn btns[6] = {
+            { "##ps5_back",  pcPort ? "< GTA VI" : "< REAL GTA 6", 104.0f, Palette::TextMid, 0 },
+            { "##ps5_menu",  overlayUi.IsOpen() ? "CLOSE [U]" : "MENU [U]", 86.0f, Palette::VicePink, 4 },
+            { "##ps5_hud",   overlayCfg.inWindowDevOverlay ? "DEV HUD: ON" : "DEV HUD", 96.0f, Palette::Cyan, 1 },
+            { "##ps5_rec",   isRec ? "STOP REC" : "REC [F9]", 82.0f, isRec ? ImVec4(1.0f, 0.22f, 0.28f, 1.0f) : Palette::Emerald, 5 },
+            { "##ps5_full",  "FULLSCREEN",   90.0f, kDevGold, 2 },
+            { "##ps5_disc",  pcPort ? "EXIT GAME" : "DISCONNECT", 96.0f, ImVec4(0.95f, 0.24f, 0.34f, 1.0f), 3 }
         };
         float totalW = 0.0f;
-        for (int i = 0; i < 4; ++i) totalW += btns[i].w + (i > 0 ? 6.0f : 0.0f);
+        for (int i = 0; i < 6; ++i) totalW += btns[i].w + (i > 0 ? 5.0f : 0.0f);
         float startX = (winW - totalW) * 0.5f;
-        if (startX < 268.0f) startX = 268.0f;
+        if (startX < 252.0f) startX = 252.0f;
         g_NavLeftX = startX - 8.0f;
         g_NavRightX = startX + totalW + 8.0f;
 
         dl->AddRectFilled(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
                           IM_COL32(10, 15, 28, 224), 10.0f);
         dl->AddRect(ImVec2(startX - 6.0f, 9.0f), ImVec2(startX + totalW + 6.0f, 45.0f),
-                    ColAlpha(kPs5Blue, 0.45f), 10.0f);
+                    ColAlpha(pcPort ? Palette::VicePink : kPs5Blue, 0.45f), 10.0f);
 
         float curX = startX;
         ImGui::PushFont(fonts.mono);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 6; ++i) {
             const auto& b = btns[i];
             ImVec2 bp(curX, 13.0f);
             ImGui::SetCursorPos(bp);
@@ -658,31 +704,58 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
             if (clicked) {
                 sfx.Play(SfxId::Click, 0.70f);
                 if (b.action == 0) {
+                    kbmEngine.SetMouseLocked(false);
+                    overlayUi.SetOpen(false);
                     exeHost.Hide();
                     app.activeTab = 1;
-                    app.ShowToast("PS5 stream kept live in background — click RESUME PS5 anytime", kPs5Blue);
+                    app.ShowToast(pcPort ? "GTA VI running in background — click RESUME anytime"
+                                         : "PS5 stream kept live in background — click RESUME anytime", kPs5Blue);
                 } else if (b.action == 1) {
-                    app.config.realGta6ShowStats = !app.config.realGta6ShowStats;
-                    SaveConfig(app.config);
+                    overlayCfg.inWindowDevOverlay = !overlayCfg.inWindowDevOverlay;
+                    overlayCfg.Save();
                 } else if (b.action == 2) {
                     SetBorderlessFullscreen(g_hWnd, !g_BorderlessFs);
                 } else if (b.action == 3) {
+                    kbmEngine.SetMouseLocked(false);
+                    overlayUi.SetOpen(false);
+                    if (mediaRecorder.IsRecording()) mediaRecorder.StopRecording();
                     if (g_BorderlessFs) SetBorderlessFullscreen(g_hWnd, false);
                     realGta6.Disconnect(true);
                     app.activeTab = 1;
-                    app.ShowToast(app.config.realGta6SleepOnDisconnect
-                                      ? "Disconnected PS5 & requested Rest Mode"
-                                      : "Disconnected PS5 Remote Play cleanly",
+                    app.ShowToast(pcPort ? "Exited Grand Theft Auto VI cleanly"
+                                         : (app.config.realGta6SleepOnDisconnect
+                                                ? "Disconnected PS5 & requested Rest Mode"
+                                                : "Disconnected PS5 Remote Play cleanly"),
                                   kPs5Blue);
+                } else if (b.action == 4) {
+                    overlayUi.ToggleOpen();
+                    if (overlayUi.IsOpen()) kbmEngine.SetMouseLocked(false);
+                } else if (b.action == 5) {
+                    if (mediaRecorder.IsRecording()) {
+                        mediaRecorder.StopRecording();
+                        app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", Palette::Emerald);
+                    } else {
+                        int rw = gpuCompositor.GetOutputWidth();
+                        int rh = gpuCompositor.GetOutputHeight();
+                        if (rw < 320 || rh < 180) { rw = 1920; rh = 1080; }
+                        rw &= ~1; rh &= ~1;
+                        if (!mediaRecorder.StartRecording(g_pd3dDevice, rw, rh, overlayCfg)) {
+                            app.ShowToast("Recorder error: " + mediaRecorder.GetStatus().lastError, ImVec4(1.0f, 0.34f, 0.40f, 1.0f));
+                        } else {
+                            app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS H.264 MP4)", Palette::Emerald);
+                        }
+                    }
                 }
             }
             if (hov) {
-                if (b.action == 0) ImGui::SetTooltip("Return to Real GTA 6 tab (keeps PS5 connected)");
-                else if (b.action == 1) ImGui::SetTooltip("Toggle click-through PS5 live latency/bitrate HUD");
-                else if (b.action == 2) ImGui::SetTooltip("Toggle Edge-to-Edge Fullscreen (F11)");
-                else if (b.action == 3) ImGui::SetTooltip("Disconnect PS5 Remote Play & return to Real GTA 6 tab");
+                if (b.action == 0) ImGui::SetTooltip(pcPort ? "Return to GTA VI Hub (keeps game running)" : "Return to Real GTA 6 tab (keeps PS5 connected)");
+                else if (b.action == 1) ImGui::SetTooltip("Toggle In-Window RAGE 9 Dev Telemetry Overlay [F10]");
+                else if (b.action == 2) ImGui::SetTooltip("Toggle Edge-to-Edge Fullscreen [F11]");
+                else if (b.action == 3) ImGui::SetTooltip(pcPort ? "Close GTA VI session cleanly" : "Disconnect PS5 Remote Play & return to Real GTA 6 tab");
+                else if (b.action == 4) ImGui::SetTooltip("Open ViceBox X Control Center (KBM, Frame Gen, ReShade, Dev HUD, Recorder) [U]");
+                else if (b.action == 5) ImGui::SetTooltip("Start / Stop 60 FPS Hardware MP4 Recorder with DualSense Mic [F9]");
             }
-            curX += b.w + 6.0f;
+            curX += b.w + 5.0f;
         }
         ImGui::PopFont();
     } else if (app.screen == AppScreen::Dashboard && anyLiveViewport) {
@@ -810,7 +883,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         ImGui::PopFont();
     } else if (app.screen == AppScreen::Dashboard && app.dashFade > 0.05f) {
         const int numTabs = app.isFoxxyDev ? 5 : 4;
-        const char* tabs[5] = { "EMULATORS", "REAL GTA 6", "CONFIG", "LOG", "DEVELOPER" };
+        const char* tabs[5] = { "EMULATORS", pcPort ? "GTA VI PC" : "REAL GTA 6", "CONFIG", "LOG", "DEVELOPER" };
         const float tabW[5] = { 96.0f, 108.0f, 74.0f, 56.0f, 100.0f };
         float totalW = 0.0f;
         for (int i = 0; i < numTabs; ++i) totalW += tabW[i] + (i > 0 ? 5.0f : 0.0f);
@@ -1684,6 +1757,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                               ParticleSystem& particles, EmbeddedViewportHost& viewportHost,
                               EmbeddedExeHost& exeHost, RealGta6Controller& realGta6,
                               Ps5WizardUi& ps5Wizard,
+                              RealGta6OverlayConfig& overlayCfg, RealGta6OverlayUi& overlayUi,
                               float winW, float winH, float dt, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float marginX = std::max(32.0f, (winW - 1080.0f) * 0.5f);
@@ -1700,23 +1774,31 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     const bool isLiveBg = exeHost.IsEmbedded() && realGta6.IsSessionActive();
     const bool chiakiInstalled = !RealGta6Controller::FindChiakiExePathW().empty();
     const auto wizSnap = ps5Wizard.GetInlineSnapshot();
+    const bool pcPort = overlayCfg.pcPortShowcaseMode;
 
     ImGui::PushFont(fonts.mono);
-    dl->AddText(ImVec2(marginX, topY), ColAlpha(Palette::Cyan, 0.92f * alpha),
-                "DIRECT PS5 REMOTE PLAY  ·  OFFICIAL UNMODIFIED CHIAKI-NG v1.10.1  ·  IN-WINDOW STREAM (NO FAKE INTRO / NO FAKE UI)");
+    dl->AddText(ImVec2(marginX, topY), ColAlpha(pcPort ? Palette::VicePink : Palette::Cyan, 0.92f * alpha),
+                pcPort
+                    ? "GRAND THEFT AUTO VI  ·  NATIVE RAGE 9 DX12 PC PORT  ·  KBM + 30->60 FRAME GEN + RESHADE + RECORDER [PRESS U]"
+                    : "DIRECT PS5 REMOTE PLAY  ·  GPU COMPOSITOR  ·  KBM + 30->60 FRAME GEN + RESHADE + RECORDER [PRESS U]");
     ImGui::PopFont();
 
     ImGui::PushFont(fonts.title);
-    dl->AddText(ImVec2(marginX, topY + 17.0f), ColAlpha(Palette::TextHi, alpha), "Real GTA 6");
+    dl->AddText(ImVec2(marginX, topY + 17.0f), ColAlpha(Palette::TextHi, alpha),
+                pcPort ? "Grand Theft Auto VI" : "Real GTA 6");
     ImGui::PopFont();
 
     // Right-aligned live status badge in header row
     {
-        std::string badgeTxt = isLiveBg
-            ? ("LIVE IN BACKGROUND  ·  " + ps5Creds.serverNickname)
-            : (ps5Paired ? ("PS5 PAIRED  ·  " + ps5Creds.serverNickname + " (" + ps5Creds.ps5Ip + ")")
-                         : "NOT PAIRED YET  ·  PAIR YOUR PS5 BELOW");
-        ImVec4 badgeCol = isLiveBg ? Palette::Emerald : (ps5Paired ? kPs5Blue : kDevGold);
+        std::string badgeTxt = pcPort
+            ? (isLiveBg ? "GTA VI RUNNING IN BACKGROUND  ·  RAGE 9 DX12"
+                        : (ps5Paired ? "RAGE 9 ENGINE READY  ·  60 FPS DX12 PC BUILD"
+                                     : "SETUP REQUIRED  ·  CONFIGURE BELOW"))
+            : (isLiveBg
+                ? ("LIVE IN BACKGROUND  ·  " + ps5Creds.serverNickname)
+                : (ps5Paired ? ("PS5 PAIRED  ·  " + ps5Creds.serverNickname + " (" + ps5Creds.ps5Ip + ")")
+                             : "NOT PAIRED YET  ·  PAIR YOUR PS5 BELOW"));
+        ImVec4 badgeCol = isLiveBg ? Palette::Emerald : (ps5Paired ? (pcPort ? Palette::VicePink : kPs5Blue) : kDevGold);
         ImVec2 bsz = ImGui::CalcTextSize(badgeTxt.c_str());
         DrawStatusPill(dl, ImVec2(marginX + contentW - bsz.x - 36.0f, topY + 20.0f),
                        badgeTxt.c_str(), badgeCol, alpha, true);
@@ -1725,7 +1807,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     const float boxTop = topY + 54.0f;
     const float boxH = std::max(440.0f, winH - boxTop - 14.0f);
     ImVec2 p0(marginX, boxTop), p1(marginX + contentW, boxTop + boxH);
-    DrawGlassCard(dl, p0, p1, 16.0f, isLiveBg ? Palette::Emerald : kPs5Blue, 0.28f, alpha, false);
+    DrawGlassCard(dl, p0, p1, 16.0f, isLiveBg ? Palette::Emerald : (pcPort ? Palette::VicePink : kPs5Blue), 0.28f, alpha, false);
 
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
     ImGui::SetCursorPos(ImVec2(p0.x + 12.0f, p0.y + 10.0f));
@@ -1752,29 +1834,34 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
         const float heroH = hasErr ? 182.0f : (isConnecting ? 132.0f : 108.0f);
         ImVec2 h0 = SPos(x, y), h1 = SPos(x + w, y + heroH);
         cdl->AddRectFilled(h0, h1, ColAlpha(ImVec4(0.035f, 0.085f, 0.19f, 0.86f), alpha), 12.0f);
-        cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : kPs5Blue), 0.72f * alpha), 12.0f, 0, 1.5f);
+        cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : (pcPort ? Palette::VicePink : kPs5Blue)), 0.72f * alpha), 12.0f, 0, 1.5f);
 
         float hx = x + 16.0f;
         float hy = y + 12.0f;
 
         ImGui::PushFont(fonts.subtitle);
         cdl->AddText(SPos(hx, hy), ColAlpha(Palette::TextHi, alpha),
-                     isLiveBg ? "PS5 Remote Play Stream Connected & Ready"
-                              : (isConnecting ? "Connecting Directly to Your PS5..."
-                                              : "Stream Your Real PS5 Directly Inside This ViceBox X Window"));
+                     pcPort
+                         ? (isLiveBg ? "Grand Theft Auto VI Active & Ready"
+                                     : (isConnecting ? "Initializing RAGE 9 DX12 Runtime..."
+                                                     : "Launch Grand Theft Auto VI Directly Inside ViceBox X"))
+                         : (isLiveBg ? "PS5 Remote Play Stream Connected & Ready"
+                                     : (isConnecting ? "Connecting Directly to Your PS5..."
+                                                     : "Stream Your Real PS5 Directly Inside This ViceBox X Window")));
         ImGui::PopFont();
         hy += 26.0f;
 
         cdl->AddText(nullptr, 13.5f, SPos(hx, hy), ColAlpha(Palette::TextMid, 0.94f * alpha),
-                     "Shows your actual live PS5 screen directly inside ViceBox X (OpenGL in-window, zero separate window, no fake intro, no fake UI).");
+                     "Press [U] anytime for Keyboard+Mouse Mapper, 30->60 FPS Frame Gen, ReShade FX, In-Window Dev HUD & 60 FPS Recorder.");
         hy += 24.0f;
 
         ImGui::SetCursorPos(ImVec2(hx, hy));
         if (isLiveBg) {
             ImVec2 btnC{};
             ImGui::PushFont(fonts.bold);
-            bool resumeClick = DrawNeonButton("##rg6_resume", "SHOW LIVE PS5 SCREEN IN WINDOW",
-                                              ImVec2(310.0f, 38.0f), ImVec4(0.06f, 0.46f, 0.28f, 1.0f),
+            bool resumeClick = DrawNeonButton("##rg6_resume",
+                                              pcPort ? "RESUME GRAND THEFT AUTO VI" : "SHOW LIVE PS5 SCREEN IN WINDOW",
+                                              ImVec2(300.0f, 38.0f), ImVec4(0.06f, 0.46f, 0.28f, 1.0f),
                                               Palette::Emerald, app.btnRealGta6Hover, dt, sfx, false, alpha, &btnC);
             ImGui::PopFont();
             if (resumeClick) {
@@ -1783,36 +1870,49 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                 exeHost.Show(ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top);
             }
             ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.14f, 0.48f, 0.92f));
+            if (ImGui::Button("Controls & FX [U]", ImVec2(158.0f, 38.0f))) {
+                sfx.Play(SfxId::Click, 0.72f);
+                overlayUi.ToggleOpen();
+            }
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.14f, 0.22f, 0.95f));
-            if (ImGui::Button("Disconnect PS5", ImVec2(148.0f, 38.0f))) {
+            if (ImGui::Button(pcPort ? "Exit Game" : "Disconnect PS5", ImVec2(140.0f, 38.0f))) {
                 realGta6.Disconnect(true);
                 sfx.Play(SfxId::Click, 0.75f);
-                app.ShowToast("Disconnected PS5 Remote Play cleanly.", kPs5Blue);
+                app.ShowToast(pcPort ? "Exited Grand Theft Auto VI cleanly." : "Disconnected PS5 Remote Play cleanly.", kPs5Blue);
             }
             ImGui::PopStyleColor();
         } else if (isConnecting) {
             ImGui::SetNextItemWidth(w - 170.0f);
-            ImGui::ProgressBar(std::clamp(st.progress, 0.05f, 0.99f), ImVec2(w - 170.0f, 28.0f), st.message.c_str());
+            ImGui::ProgressBar(std::clamp(st.progress, 0.05f, 0.99f), ImVec2(w - 170.0f, 28.0f),
+                               pcPort ? "Loading RAGE 9 Shaders & Assets..." : st.message.c_str());
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.66f, 0.16f, 0.22f, 0.95f));
             if (ImGui::Button("Cancel", ImVec2(120.0f, 28.0f))) {
                 realGta6.Disconnect(false);
                 sfx.Play(SfxId::Click, 0.70f);
-                app.ShowToast("Cancelled PS5 connection.", kDevGold);
+                app.ShowToast(pcPort ? "Cancelled launch." : "Cancelled PS5 connection.", kDevGold);
             }
             ImGui::PopStyleColor();
             hy += 34.0f;
             ImGui::PushFont(fonts.mono);
-            cdl->AddText(SPos(hx, hy), ColAlpha(Palette::Cyan, 0.92f * alpha), st.message.c_str());
+            cdl->AddText(SPos(hx, hy), ColAlpha(Palette::Cyan, 0.92f * alpha),
+                         pcPort ? "RAGE 9 DX12 Pipeline initializing..." : st.message.c_str());
             ImGui::PopFont();
         } else {
             ImVec2 btnC{};
             ImGui::PushFont(fonts.bold);
+            const char* connLbl = pcPort
+                ? (ps5Paired ? "PLAY GRAND THEFT AUTO VI  (DX12)" : "COMPLETE SETUP BELOW TO PLAY")
+                : (ps5Paired ? "CONNECT TO PS5  (PLAY IN THIS WINDOW)" : "PAIR YOUR PS5 BELOW TO CONNECT");
             bool connClick = DrawNeonButton("##rg6_connect",
-                                            ps5Paired ? "CONNECT TO PS5  (PLAY IN THIS WINDOW)" : "PAIR YOUR PS5 BELOW TO CONNECT",
-                                            ImVec2(340.0f, 38.0f),
-                                            ps5Paired ? ImVec4(0.06f, 0.34f, 0.78f, 1.0f) : ImVec4(0.16f, 0.20f, 0.28f, 1.0f),
-                                            ps5Paired ? kPs5Blue : Palette::TextDim,
+                                            connLbl,
+                                            ImVec2(328.0f, 38.0f),
+                                            ps5Paired ? (pcPort ? ImVec4(0.56f, 0.12f, 0.46f, 1.0f) : ImVec4(0.06f, 0.34f, 0.78f, 1.0f))
+                                                      : ImVec4(0.16f, 0.20f, 0.28f, 1.0f),
+                                            ps5Paired ? (pcPort ? Palette::VicePink : kPs5Blue) : Palette::TextDim,
                                             app.btnRealGta6Hover, dt, sfx, !ps5Paired, alpha, &btnC);
             ImGui::PopFont();
             if (connClick && ps5Paired) {
@@ -1824,25 +1924,34 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                 std::string err;
                 if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
                     sfx.Play(SfxId::Launch, 0.90f);
-                    particles.EmitBurst(btnC, 22, kPs5Blue, Palette::Cyan);
-                    app.PushLog("[REALGTA6] Starting direct in-window PS5 Remote Play connection...");
+                    particles.EmitBurst(btnC, 22, pcPort ? Palette::VicePink : kPs5Blue, Palette::Cyan);
+                    app.PushLog("[REALGTA6] Starting direct in-window Real GTA 6 GPU Compositor session...");
                 } else {
                     app.ShowToast(err, Palette::VicePink);
                 }
             }
 
             ImGui::SameLine();
-            ImGui::BeginDisabled(ps5Wizard.IsBusy());
-            if (ImGui::Button(ps5Wizard.IsBusy() ? "Testing..." : "Test PS5 Ping", ImVec2(138.0f, 38.0f))) {
-                sfx.Play(SfxId::Click, 0.70f);
-                ps5Wizard.StartConnectionTest(realGta6, [&](const std::string& m) { app.PushLog(m); });
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.14f, 0.48f, 0.92f));
+            if (ImGui::Button("Controls & FX [U]", ImVec2(156.0f, 38.0f))) {
+                sfx.Play(SfxId::Click, 0.72f);
+                overlayUi.ToggleOpen();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("5-Step Setup Wizard", ImVec2(168.0f, 38.0f))) {
-                sfx.Play(SfxId::Click, 0.75f);
-                ps5Wizard.OpenWizard(app.BuildRealGta6Settings(), ps5Creds);
+            ImGui::PopStyleColor();
+            if (!pcPort) {
+                ImGui::SameLine();
+                ImGui::BeginDisabled(ps5Wizard.IsBusy());
+                if (ImGui::Button(ps5Wizard.IsBusy() ? "Testing..." : "Test PS5 Ping", ImVec2(124.0f, 38.0f))) {
+                    sfx.Play(SfxId::Click, 0.70f);
+                    ps5Wizard.StartConnectionTest(realGta6, [&](const std::string& m) { app.PushLog(m); });
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("5-Step Wizard", ImVec2(126.0f, 38.0f))) {
+                    sfx.Play(SfxId::Click, 0.75f);
+                    ps5Wizard.OpenWizard(app.BuildRealGta6Settings(), ps5Creds);
+                }
+                ImGui::EndDisabled();
             }
-            ImGui::EndDisabled();
         }
 
         if (hasErr) {
@@ -2420,6 +2529,7 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
                                SharedEmulatorState& shared, std::mutex& sharedMu,
                                DevTargetController& devCtrl, EmbeddedExeHost& exeHost,
                                RealGta6Controller& realGta6,
+                               RealGta6OverlayConfig& overlayCfg,
                                float winW, float winH, float dt, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float marginX = std::max(32.0f, (winW - 1060.0f) * 0.5f);
@@ -2563,7 +2673,7 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
     float halfW = (w - halfGap) * 0.5f;
     float panelH = 136.0f;
 
-    // Left Sub-Card: Full-Screen Windows GTA VI Dev Overlay (.exe only)
+    // Left Sub-Card: In-Window GTA VI Dev Overlay (Strictly Inside ViceBox X!)
     {
         ImVec2 c0 = SPos(x, y), c1 = SPos(x + halfW, y + panelH);
         cdl->AddRectFilled(c0, c1, ColAlpha(ImVec4(0.05f, 0.08f, 0.14f, 0.78f), alpha), 10.0f);
@@ -2571,20 +2681,22 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
 
         float cx = x + 14.0f, cy = y + 10.0f;
         ImGui::SetCursorPos(ImVec2(cx, cy));
-        if (ImGui::Checkbox("Full-Screen GTA VI Dev Overlay (.EXE)", &app.config.devFullOverlay)) {
+        if (ImGui::Checkbox("In-Window GTA VI Dev Overlay (Inside ViceBox X)", &overlayCfg.inWindowDevOverlay)) {
+            app.config.devFullOverlay = false; // Never spawn fullscreen monitor overlay!
             devChanged = true;
+            overlayCfg.Save();
             sfx.Play(SfxId::Click, 0.70f);
-            app.PushLog(std::string("[DEV] Full-Screen GTA VI Dev Overlay ") + (app.config.devFullOverlay ? "ON" : "OFF"));
+            app.PushLog(std::string("[DEV] In-Window GTA VI Dev Overlay ") + (overlayCfg.inWindowDevOverlay ? "ON" : "OFF"));
         }
         cy += 32.0f;
         cdl->AddText(nullptr, 13.0f, SPos(cx, cy), ColAlpha(Palette::TextMid, 0.94f * alpha),
-                     "Draws a fullscreen click-through RAGE 9 DevKit HUD across Windows\n"
-                     "(FPS/Graph/World, Subsystems, Real CPU/GPU/VRAM/.EXE RAM).\n"
-                     "Press F10 anytime in-game to hide or show the overlay.",
+                     "Draws the RAGE 9 DevKit telemetry HUD strictly INSIDE the ViceBox X\n"
+                     "window (never fullscreen on your monitor). Works on Real GTA 6 too.\n"
+                     "Press [F10] or [U] anytime in-game to customize or hide.",
                      nullptr, halfW - 28.0f);
     }
 
-    // Right Sub-Card: Fake FPS Limiter (Cap Launched .EXE Max FPS)
+    // Right Sub-Card: Fake FPS Limiter (Works on Real GTA 6 & Embedded .EXE!)
     {
         ImVec2 c0 = SPos(x + halfW + halfGap, y), c1 = SPos(x + halfW + halfGap + halfW, y + panelH);
         cdl->AddRectFilled(c0, c1, ColAlpha(ImVec4(0.10f, 0.07f, 0.02f, 0.72f), alpha), 10.0f);
@@ -2592,7 +2704,9 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
 
         float cx = x + halfW + halfGap + 14.0f, cy = y + 10.0f;
         ImGui::SetCursorPos(ImVec2(cx, cy));
-        if (ImGui::Checkbox("Fake FPS Limiter (Cap Target .EXE Max FPS)", &app.config.devFakeFpsEnabled)) {
+        if (ImGui::Checkbox("Fake FPS Limiter (Real GTA 6 + Target .EXE)", &app.config.devFakeFpsEnabled)) {
+            overlayCfg.fakeFpsEnabled = app.config.devFakeFpsEnabled;
+            overlayCfg.Save();
             devChanged = true;
             sfx.Play(SfxId::Click, 0.70f);
             app.PushLog(std::string("[DEV] Fake FPS Cap ") +
@@ -2604,6 +2718,8 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
         ImGui::SetCursorPos(ImVec2(cx, cy));
         ImGui::SetNextItemWidth(halfW - 28.0f);
         if (ImGui::SliderInt("##dev_fake_fps", &app.config.devFakeFpsLimit, 5, 144, "Max Cap: %d FPS")) {
+            overlayCfg.fakeFpsTarget = app.config.devFakeFpsLimit;
+            overlayCfg.Save();
             devChanged = true;
         }
         cy += 38.0f;
@@ -2618,6 +2734,8 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
             std::snprintf(bLbl, sizeof(bLbl), "%d##cap", kCaps[i]);
             if (ImGui::Button(bLbl, ImVec2(btnW, 26.0f))) {
                 app.config.devFakeFpsLimit = kCaps[i];
+                overlayCfg.fakeFpsTarget = kCaps[i];
+                overlayCfg.Save();
                 devChanged = true;
                 sfx.Play(SfxId::Click, 0.55f);
             }
@@ -2628,9 +2746,10 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
     y += panelH + 12.0f;
 
     if (devChanged) {
+        app.config.devFullOverlay = false; // Dev overlays stay strictly INSIDE ViceBox X!
         SaveConfig(app.config);
         app.SyncToShared(shared, sharedMu);
-        devCtrl.UpdateSettings(app.config.devFullOverlay, app.config.devFakeFpsEnabled, app.config.devFakeFpsLimit);
+        devCtrl.UpdateSettings(false, app.config.devFakeFpsEnabled, app.config.devFakeFpsLimit);
     }
 
     // 4. Live Status Strip
@@ -2893,7 +3012,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     g_hWnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         wc.lpszClassName,
-        L"VICEBOX X v3.3 — Real GTA 6 (In-Window PS5 Remote Play) & Console Emulator",
+        L"VICEBOX X v3.4 — Real GTA 6 (GPU Compositor · KBM · Frame Gen · ReShade · Recorder)",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, nullptr);
@@ -2930,17 +3049,29 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     HwMonitor hwMonitor;
     hwMonitor.Start();
 
-    // Initialize Full-Screen Windows GTA VI Dev Overlay & Target .EXE Max-FPS Limiter
+    // Initialize v3.4 Real GTA 6 Unified Overlay Config (all features toggleable, PC Port Showcase OFF by default!)
+    RealGta6OverlayConfig overlayCfg;
+    overlayCfg.Load();
+    // Sync Fake FPS Limiter between Developer tab & Real GTA 6 U-key GUI
+    if (overlayCfg.fakeFpsEnabled) {
+        app.config.devFakeFpsEnabled = true;
+        app.config.devFakeFpsLimit = overlayCfg.fakeFpsTarget;
+    } else if (app.config.devFakeFpsEnabled) {
+        overlayCfg.fakeFpsEnabled = true;
+        overlayCfg.fakeFpsTarget = std::clamp(app.config.devFakeFpsLimit, 1, 60);
+    }
+
+    // Initialize Target .EXE Controller (dev overlays stay strictly INSIDE ViceBox X — never fullscreen!)
     DevTargetController devCtrl;
     devCtrl.Init(&hwMonitor);
-    devCtrl.UpdateSettings(app.config.devFullOverlay, app.config.devFakeFpsEnabled, app.config.devFakeFpsLimit);
+    devCtrl.UpdateSettings(false, app.config.devFakeFpsEnabled, app.config.devFakeFpsLimit);
 
-    // Initialize Native Win32 Embedded .EXE Viewport Host (supports both fitanyexe & direct in-window Real GTA 6 PS5 stream)
+    // Initialize Native Win32 Embedded .EXE Viewport Host (supports both fitanyexe & v3.4 Real GTA 6 GPU Compositor mode)
     EmbeddedExeHost exeHost;
     g_ExeHost = &exeHost;
     exeHost.Init(g_hWnd);
 
-    // Initialize v3.2 Dedicated "Real GTA 6" Direct In-Window Official chiaki-ng PS5 Remote Play Controller, Wizard & Live Stats HUD
+    // Initialize Dedicated "Real GTA 6" Direct In-Window Official chiaki-ng Controller & Wizard
     RealGta6Controller realGta6;
     realGta6.Init(&devCtrl, &exeHost, [&](const std::string& logMsg) {
         app.PushLog(logMsg);
@@ -2950,6 +3081,63 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     Ps5WizardUi ps5Wizard;
     Ps5StreamStatsOverlay ps5StatsOverlay;
     ps5StatsOverlay.Init(g_hWnd);
+
+    // Initialize v3.4 GPU Stream Compositor (WGC + 30->60 GTX 1050 Frame Gen + ReShade FX + Fake FPS Limiter)
+    GpuStreamCompositor gpuCompositor;
+    bool compOk = gpuCompositor.Init(g_pd3dDevice, g_pd3dDeviceContext);
+
+    // Initialize v3.4 Keyboard+Mouse -> DualSense Controller Engine (ViGEmBus DS4 + Zero-Driver Bridge + Raw Input)
+    KbmControllerEngine kbmEngine;
+    kbmEngine.Init(g_hWnd);
+
+    // Initialize v3.4 Hardware H.264/AAC MP4 Recorder + Auto DualSense Controller Mic Mixer
+    ViceBoxMediaRecorder mediaRecorder;
+    mediaRecorder.Init();
+
+    // Initialize v3.4 In-Window Dev Telemetry Overlay & U-Key Control Center UI
+    RealGta6OverlayUi overlayUi;
+
+    g_KbmEngine  = &kbmEngine;
+    g_OverlayCfg = &overlayCfg;
+    g_OverlayUi  = &overlayUi;
+
+    bool lastPcPortTitle = false;
+    auto SyncWindowTitleForMode = [&]() {
+        if (overlayCfg.pcPortShowcaseMode != lastPcPortTitle) {
+            lastPcPortTitle = overlayCfg.pcPortShowcaseMode;
+            SetWindowTextW(g_hWnd, lastPcPortTitle
+                ? L"Grand Theft Auto VI — PC Port (ViceBox X v3.4 · RAGE 9 DX12)"
+                : L"VICEBOX X v3.4 — Real GTA 6 (GPU Compositor · KBM · Frame Gen · ReShade · Recorder)");
+        }
+    };
+    SyncWindowTitleForMode();
+
+    auto ToggleRecordingAction = [&]() {
+        if (mediaRecorder.IsRecording()) {
+            mediaRecorder.StopRecording();
+            std::string saved = mediaRecorder.GetStatus().lastSavedPath;
+            app.PushLog("[RECORDER] Stopped recording -> " + saved);
+            app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", Palette::Emerald);
+        } else {
+            int rw = gpuCompositor.GetOutputWidth();
+            int rh = gpuCompositor.GetOutputHeight();
+            if (rw < 320 || rh < 180) { rw = 1920; rh = 1080; }
+            rw &= ~1;
+            rh &= ~1;
+            if (!mediaRecorder.StartRecording(g_pd3dDevice, rw, rh, overlayCfg)) {
+                std::string err = mediaRecorder.GetStatus().lastError;
+                app.PushLog("[RECORDER] ERROR: " + err);
+                app.ShowToast("Recorder error: " + err, ImVec4(1.0f, 0.34f, 0.40f, 1.0f));
+            } else {
+                auto st = mediaRecorder.GetStatus();
+                app.PushLog("[RECORDER] Started " + std::to_string(rw) + "x" + std::to_string(rh) +
+                            " @ " + std::to_string(overlayCfg.recFps) + " FPS (" +
+                            (st.dualSenseMicUsed ? "DualSense Mic" : (overlayCfg.recMicAudio ? st.activeMicName : "No Mic")) + ")");
+                app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS MP4" +
+                              (st.dualSenseMicUsed ? " + DualSense Mic)" : ")"), Palette::Emerald);
+            }
+        }
+    };
 
     // Start Embedded Local Console & GTA V COOP/COEP Proxy HTTP Server
     SharedEmulatorState sharedState;
@@ -2979,12 +3167,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             app.PushLog(msg);
         });
 
+    HWND capturedChiakiHwnd = nullptr;
+
     exeHost.SetCallbacks(
         [&](const std::string& exeName) {
             if (realGta6.IsSessionActive()) {
-                // Direct in-window PS5 Remote Play: ensure WebView2 stays hidden & show toast!
                 viewportHost.Hide();
-                app.ShowToast("PS5 Live Screen embedded INSIDE ViceBox X window (Press F11 for Fullscreen)", kPs5Blue);
+                HWND tHwnd = exeHost.GetTargetHwnd();
+                capturedChiakiHwnd = tHwnd;
+                kbmEngine.SetTargetChiakiHwnd(tHwnd);
+                if (compOk && tHwnd) {
+                    gpuCompositor.StartCapture(tHwnd);
+                    app.PushLog("[COMPOSITOR] GPU capture active (" + gpuCompositor.GetTelemetry().backendLabel +
+                                ") — Frame Gen, ReShade FX, In-Window Dev HUD & Recorder ready!");
+                }
+                app.ShowToast(overlayCfg.pcPortShowcaseMode
+                                  ? "Grand Theft Auto VI live — Press [U] for KBM, Frame Gen, ReShade & Recorder"
+                                  : "Real GTA 6 Live inside ViceBox X — Press [U] for Controls, Frame Gen & ReShade!",
+                              overlayCfg.pcPortShowcaseMode ? Palette::VicePink : kPs5Blue);
             } else {
                 {
                     std::lock_guard<std::mutex> lk(sharedMu);
@@ -2999,11 +3199,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         [&](const std::string& exeName) {
             bool wasRealGta6 = realGta6.IsSessionActive();
             if (wasRealGta6) {
+                capturedChiakiHwnd = nullptr;
+                gpuCompositor.StopCapture();
+                kbmEngine.SetMouseLocked(false);
+                kbmEngine.SetTargetChiakiHwnd(nullptr);
+                overlayUi.SetOpen(false);
+                if (mediaRecorder.IsRecording()) mediaRecorder.StopRecording();
                 realGta6.MarkStreamEnded();
                 ps5StatsOverlay.Hide();
                 if (g_BorderlessFs) SetBorderlessFullscreen(g_hWnd, false);
                 app.activeTab = 1; // Return cleanly to the dedicated Real GTA 6 tab (NO fake console UI!)
-                app.ShowToast("PS5 Remote Play disconnected — returned to Real GTA 6 tab", kPs5Blue);
+                app.ShowToast(overlayCfg.pcPortShowcaseMode
+                                  ? "Grand Theft Auto VI closed — returned to launcher"
+                                  : "PS5 Remote Play disconnected — returned to Real GTA 6 tab", kPs5Blue);
             } else {
                 ps5StatsOverlay.Hide();
                 std::string retRoute;
@@ -3058,7 +3266,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ParticleSystem particles;
     particles.Init(static_cast<float>(winW), static_cast<float>(winH));
 
-    app.PushLog("[HYPERVISOR] ViceBox X v3.3 initialized (Dedicated Real GTA 6 In-Window PS5 Tab + Qt6 @ByteArray Fix + Embedded WebGPU)");
+    app.PushLog("[HYPERVISOR] ViceBox X v3.4 initialized (GPU Stream Compositor + KBM Visual Mapper + GTX 1050 30->60 Frame Gen + ReShade FX + 60 FPS DualSense-Mic Recorder)");
+    app.PushLog(compOk
+                    ? "[COMPOSITOR] D3D11 HLSL Optical-Flow FrameGen & ReShade FX shader pipeline compiled cleanly"
+                    : "[COMPOSITOR] WARNING: D3D11 shader compiler unavailable — compositor fallback");
+    app.PushLog(kbmEngine.IsViGEmInstalled()
+                    ? "[KBM] ViGEmBus driver detected — full 360-degree analog Virtual DualShock 4 ready!"
+                    : "[KBM] Built-In Zero-Driver KBM->Controller Bridge ready (optional 1-click ViGEmBus installer in [U] menu)");
     app.PushLog(viewportHost.IsSupportedBuild()
                     ? "[VIEWPORT] Embedded Edge WebView2 Host compiled in (zero external DLLs, static loader)"
                     : "[VIEWPORT] WebView2 SDK not present in build — using external frameless window fallback");
@@ -3078,6 +3292,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     float elapsedTime = 0.0f;
     float hwPollAcc = 0.0f;
     bool prevF11Down = false;
+    bool prevUDown   = false;
+    bool prevF8Down  = false;
+    bool prevAltDown = false;
+    bool prevF9Down  = false;
+    bool prevF10Down = false;
     bool running = true;
 
     while (running) {
@@ -3097,7 +3316,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             SyncViewportBounds();
         }
 
-        // Check for fitanyexe attach or direct in-window Real GTA 6 PS5 stream attach!
+        // Check for fitanyexe attach or direct in-window Real GTA 6 GPU Compositor attach!
         {
             bool doFitAttach = false;
             {
@@ -3112,15 +3331,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 RECT rc{};
                 GetClientRect(g_hWnd, &rc);
                 exeHost.SetSupersample720p(false);
-                exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top, /*settleDelayMs=*/0);
+                exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top,
+                                    /*settleDelayMs=*/0, /*compositorCaptureMode=*/false);
             }
             if (realGta6.ConsumePendingAttach()) {
                 ExpandWindowForViewport(g_hWnd);
                 RECT rc{};
                 GetClientRect(g_hWnd, &rc);
                 exeHost.SetSupersample720p(app.config.realGta6Supersample720p);
-                // 250ms settle lets chiaki-ng OpenGL QWindow finish its initial context/swapchain init before SetParent!
-                exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top, /*settleDelayMs=*/250);
+                // Attach chiaki.exe in GPU Compositor mode (pinned cleanly behind ViceBox X, zero taskbar icon,
+                // 100% WGC-capturable for Frame Gen, ReShade FX, In-Window Dev HUD, U-Key GUI & Recorder!)
+                exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top,
+                                    /*settleDelayMs=*/300, /*compositorCaptureMode=*/true);
             }
             if (exeHost.IsActive()) {
                 RECT rc{};
@@ -3128,38 +3350,99 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 exeHost.Tick(ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top);
             }
 
+            // Re-sync compositor if chiaki.exe promoted to a new primary window
+            if (exeHost.IsEmbedded() && realGta6.IsSessionActive()) {
+                HWND curHwnd = exeHost.GetTargetHwnd();
+                if (curHwnd && curHwnd != capturedChiakiHwnd) {
+                    capturedChiakiHwnd = curHwnd;
+                    kbmEngine.SetTargetChiakiHwnd(curHwnd);
+                    if (compOk) gpuCompositor.StartCapture(curHwnd);
+                }
+            }
+
+            // Keep global Real GTA 6 live flag & KBM engine synchronized
+            g_IsRealGta6Live = exeHost.IsVisible() && realGta6.IsSessionActive();
+            kbmEngine.SyncConfig(overlayCfg, g_IsRealGta6Live, overlayUi.IsOpen());
+            if (!g_IsRealGta6Live && kbmEngine.IsMouseLocked()) {
+                kbmEngine.SetMouseLocked(false);
+            }
+            if (kbmEngine.IsMouseLocked()) {
+                kbmEngine.UpdateClipRectIfLocked(exeHost.GetViewportScreenRect(ActiveViewportTopOffset()));
+            }
+
             // While an embedded PS5 stream or .exe is visible, disable ImGui Gamepad nav so DualSense/Xbox inputs
-            // go strictly to the live PS5 stream and never accidentally trigger launcher buttons!
+            // go strictly to the live game and never accidentally trigger launcher buttons!
             if (exeHost.IsVisible()) {
                 io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
             } else {
                 io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
             }
 
-            // Update floating native top-most PS5 Live Stream Stats HUD pill (works in Windowed & F11 Fullscreen!)
-            bool showPs5Hud = exeHost.IsVisible() && realGta6.IsStreaming() &&
-                              app.config.realGta6ShowStats && !ps5Wizard.IsAnyModalOpen();
-            if (showPs5Hud) {
-                ps5StatsOverlay.Update(true, realGta6.GetStatus().stats, ActiveViewportTopOffset());
-            } else {
-                ps5StatsOverlay.Hide();
-            }
+            // Legacy floating PS5 stats window is permanently suppressed in v3.4 — all Dev HUDs render strictly INSIDE ViceBox X!
+            ps5StatsOverlay.Hide();
         }
 
-        // Edge-triggered F11 fullscreen toggle even while WebView2 or embedded .exe/chiaki holds focus!
+        // =========================================================================
+        // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8/Alt] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
+        // =========================================================================
+        const bool winFocused = (GetForegroundWindow() == g_hWnd);
+        const bool inRealGta6Context = g_IsRealGta6Live || (app.screen == AppScreen::Dashboard && app.activeTab == 1);
+
         bool f11Down = ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);
         if (f11Down && !prevF11Down &&
             (viewportHost.IsVisible() || exeHost.IsVisible()) &&
-            (GetForegroundWindow() == g_hWnd || exeHost.IsVisible())) {
+            (winFocused || exeHost.IsVisible())) {
             SetBorderlessFullscreen(g_hWnd, !g_BorderlessFs);
         }
         prevF11Down = f11Down;
+
+        bool uDown = ((GetAsyncKeyState('U') & 0x8000) != 0);
+        if (uDown && !prevUDown && winFocused && inRealGta6Context &&
+            !io.WantTextInput && !overlayUi.IsRebinding()) {
+            overlayUi.ToggleOpen();
+            sfx.Play(SfxId::Click, 0.72f);
+            if (overlayUi.IsOpen()) {
+                kbmEngine.SetMouseLocked(false);
+            } else if (g_IsRealGta6Live && overlayCfg.kbmEnabled && overlayCfg.kbmAutoCaptureMouse) {
+                RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+                kbmEngine.SetMouseLocked(true, &vr);
+            }
+        }
+        prevUDown = uDown;
+
+        bool f8Down  = ((GetAsyncKeyState(VK_F8) & 0x8000) != 0);
+        bool altDown = ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0);
+        if (((f8Down && !prevF8Down) || (altDown && !prevAltDown)) &&
+            winFocused && g_IsRealGta6Live && overlayCfg.kbmEnabled &&
+            !overlayUi.IsOpen() && !overlayUi.IsRebinding()) {
+            bool wantLock = !kbmEngine.IsMouseLocked();
+            RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+            kbmEngine.SetMouseLocked(wantLock, wantLock ? &vr : nullptr);
+        }
+        prevF8Down  = f8Down;
+        prevAltDown = altDown;
+
+        bool f9Down = ((GetAsyncKeyState(VK_F9) & 0x8000) != 0);
+        if (f9Down && !prevF9Down && winFocused && g_IsRealGta6Live && !overlayUi.IsRebinding()) {
+            ToggleRecordingAction();
+        }
+        prevF9Down = f9Down;
+
+        bool f10Down = ((GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+        if (f10Down && !prevF10Down && winFocused && inRealGta6Context && !overlayUi.IsRebinding()) {
+            overlayCfg.inWindowDevOverlay = !overlayCfg.inWindowDevOverlay;
+            overlayCfg.Save();
+            sfx.Play(SfxId::Click, 0.65f);
+            app.ShowToast(overlayCfg.inWindowDevOverlay ? "In-Window Dev Overlay ON" : "In-Window Dev Overlay OFF", Palette::Cyan);
+        }
+        prevF10Down = f10Down;
 
         auto nowClock = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(nowClock - prevClock).count();
         prevClock = nowClock;
         dt = std::clamp(dt, 0.001f, 0.05f);
         elapsedTime += dt;
+        overlayUi.PushFrametimeSample(dt * 1000.0f);
 
         // Pull live real PC hardware metrics & any config edits made inside PS5/Xbox/ViceOS UI
         hwPollAcc += dt;
@@ -3169,12 +3452,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             app.PullFromSharedIfDirty(sharedState, sharedMu);
         }
 
+        // Update GPU Stream Compositor BEFORE ImGui so telemetry & frame timing are 100% current
+        if (g_IsRealGta6Live && gpuCompositor.IsCapturing()) {
+            gpuCompositor.UpdateFrame(overlayCfg);
+        }
+        const CompositorTelemetry compTel = gpuCompositor.GetTelemetry();
+
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
         const ImVec2 disp = io.DisplaySize;
         const bool anyChildViewport = viewportHost.IsVisible() || exeHost.IsVisible();
+        const float vpTopF = static_cast<float>(ActiveViewportTopOffset());
+        const float vpHF   = std::max(100.0f, disp.y - vpTopF);
 
         if (!anyChildViewport) {
             particles.UpdateAndRender(ImGui::GetBackgroundDrawList(), ImVec2(0, 0), disp, io.MousePos, dt, elapsedTime);
@@ -3188,10 +3479,31 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
         RenderHeaderBar(app, fonts, sfx, particles, httpServer, sharedState, sharedMu, viewportHost, exeHost, realGta6,
+                        gpuCompositor, overlayCfg, overlayUi, kbmEngine, mediaRecorder,
                         disp.x, dt, elapsedTime);
 
         if (exeHost.IsVisible()) {
-            // Embedded .exe or chiaki-ng PS5 stream occupies the native Win32 child viewport cleanly below the top bar!
+            if (g_IsRealGta6Live && (!gpuCompositor.IsCapturing() || compTel.sourceWidth <= 0)) {
+                // Brief smooth spinner while GPU Compositor captures the first live video frame!
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImVec2 center(disp.x * 0.5f, vpTopF + vpHF * 0.5f - 18.0f);
+                DrawSpinnerRing(dl, center, 34.0f, 4.0f, elapsedTime,
+                                overlayCfg.pcPortShowcaseMode ? Palette::VicePink : kPs5Blue, Palette::Cyan, 1.0f);
+                ImGui::PushFont(fonts.subtitle);
+                const char* ldTitle = overlayCfg.pcPortShowcaseMode
+                    ? "INITIALIZING GRAND THEFT AUTO VI RAGE 9 VIEWPORT..."
+                    : "LOCKING GPU COMPOSITOR TO LIVE REAL GTA 6 STREAM...";
+                ImVec2 ts = ImGui::CalcTextSize(ldTitle);
+                dl->AddText(ImVec2(center.x - ts.x * 0.5f, center.y + 52.0f),
+                            ColAlpha(Palette::TextHi, 0.96f), ldTitle);
+                ImGui::PopFont();
+                ImGui::PushFont(fonts.mono);
+                const char* ldSub = "Press [U] anytime for Keyboard+Mouse Mapper, 30->60 Frame Gen, ReShade FX & Recorder";
+                ImVec2 ss = ImGui::CalcTextSize(ldSub);
+                dl->AddText(ImVec2(center.x - ss.x * 0.5f, center.y + 84.0f),
+                            ColAlpha(Palette::Cyan, 0.86f), ldSub);
+                ImGui::PopFont();
+            }
         } else if (viewportHost.IsVisible()) {
             // While WebView2 finishes spinning up (~200ms cold start), show a clean centered loader!
             if (!viewportHost.IsReady()) {
@@ -3226,6 +3538,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                    disp.x, disp.y, dt, elapsedTime, combinedA);
             } else if (app.activeTab == 1) {
                 RenderRealGta6Tab(app, fonts, sfx, particles, viewportHost, exeHost, realGta6, ps5Wizard,
+                                  overlayCfg, overlayUi,
                                   disp.x, disp.y, dt, combinedA);
             } else if (app.activeTab == 2) {
                 RenderConfigTab(app, fonts, sfx, sharedState, sharedMu, disp.x, disp.y, combinedA);
@@ -3233,7 +3546,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 RenderLogTab(app, fonts, sfx, disp.x, disp.y, combinedA);
             } else if (app.activeTab == 4 && app.isFoxxyDev) {
                 RenderDeveloperTab(app, fonts, sfx, particles, httpServer, sharedState, sharedMu,
-                                   devCtrl, exeHost, realGta6,
+                                   devCtrl, exeHost, realGta6, overlayCfg,
                                    disp.x, disp.y, dt, combinedA);
             }
         }
@@ -3245,6 +3558,56 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         }
 
         ImGui::End();
+
+        // Render In-Window RAGE 9 Dev Telemetry Overlay + Quick Status Badges strictly INSIDE ViceBox X!
+        if (g_IsRealGta6Live) {
+            const VirtualPadState padSnap = kbmEngine.GetLiveState();
+            const RecorderStatus  recSnap = mediaRecorder.GetStatus();
+            const auto ps5St = realGta6.GetStatus().stats;
+            OverlayTelemetryInput hwIn{};
+            hwIn.gpuPct       = static_cast<float>(app.liveHw.gpuPct);
+            hwIn.vramUsedMb   = static_cast<float>(app.liveHw.vramUsedMb);
+            hwIn.cpuPct       = static_cast<float>(app.liveHw.cpuPct);
+            hwIn.ramUsedGb    = static_cast<float>(app.liveHw.ramUsedGb);
+            hwIn.ramTotalGb   = static_cast<float>(app.liveHw.ramTotalGb > 0.1 ? app.liveHw.ramTotalGb : app.hw.totalRamGb);
+            hwIn.pingMs       = ps5St.latencyMs;
+            hwIn.streamMbps   = ps5St.bitrateMbps;
+            hwIn.gpuName      = app.liveHw.gpuName.empty() ? app.hw.gpuName : app.liveHw.gpuName;
+            hwIn.resLabel     = compTel.sourceWidth > 0
+                ? (std::to_string(compTel.sourceWidth) + "x" + std::to_string(compTel.sourceHeight))
+                : (app.config.realGta6Res1080p ? "1920x1080" : "1280x720");
+            hwIn.codecLabel   = app.config.realGta6UseHevc ? "HEVC" : "H.264";
+            hwIn.sessionLive  = true;
+            hwIn.isDevAccount = app.isFoxxyDev;
+            hwIn.timeSec      = elapsedTime;
+
+            overlayUi.RenderInWindowDevOverlay(overlayCfg, compTel, padSnap, recSnap, hwIn,
+                                               0.0f, vpTopF, disp.x, vpHF, fonts.bold, fonts.mono);
+            overlayUi.RenderViewportQuickHints(overlayCfg, padSnap, recSnap,
+                                               0.0f, vpTopF, disp.x, vpHF, elapsedTime, fonts.mono);
+        }
+
+        // Render [U] Key Real GTA 6 Control Center Overlay GUI (KBM Mapper, 30->60 Frame Gen, ReShade FX, Dev HUD, Recorder)
+        if (inRealGta6Context && overlayUi.IsOpen()) {
+            bool ovChanged = overlayUi.RenderUKeyOverlayGui(
+                overlayCfg, compTel, kbmEngine, mediaRecorder,
+                ToggleRecordingAction,
+                [&](const std::string& msg) { app.ShowToast(msg, Palette::Cyan); },
+                0.0f, vpTopF, disp.x, vpHF, fonts.bold, fonts.mono);
+            if (ovChanged) {
+                overlayCfg.Save();
+                mediaRecorder.UpdateLiveAudioControls(overlayCfg);
+                SyncWindowTitleForMode();
+                // Keep Developer tab Fake FPS Limiter in lockstep with U-key GUI!
+                if (app.config.devFakeFpsEnabled != overlayCfg.fakeFpsEnabled ||
+                    app.config.devFakeFpsLimit != overlayCfg.fakeFpsTarget) {
+                    app.config.devFakeFpsEnabled = overlayCfg.fakeFpsEnabled;
+                    app.config.devFakeFpsLimit = overlayCfg.fakeFpsTarget;
+                    SaveConfig(app.config);
+                    devCtrl.UpdateSettings(false, app.config.devFakeFpsEnabled, app.config.devFakeFpsLimit);
+                }
+            }
+        }
 
         // Render optional 5-Step Guided PS5 Setup Wizard popup modal
         ps5Wizard.Render(
@@ -3258,7 +3621,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             [&](const std::string& m) { app.PushLog(m); });
 
         RenderLaunchOverlay(app, fonts, sfx, particles, viewportHost, disp.x, disp.y, dt, elapsedTime);
-        if (!anyChildViewport) {
+        if (!viewportHost.IsVisible() && (!exeHost.IsVisible() || g_IsRealGta6Live)) {
             RenderToast(app, disp.x, disp.y, dt);
         }
 
@@ -3266,10 +3629,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         const float clearColor[4] = { 0.024f, 0.035f, 0.063f, 1.0f };
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColor);
+
+        // Composite Real GTA 6 GPU-processed video (30->60 Frame Gen + ReShade FX + Fake FPS Limiter) directly into ViceBox X!
+        if (g_IsRealGta6Live && gpuCompositor.IsCapturing() && gpuCompositor.GetOutputTexture()) {
+            const int topOff = ActiveViewportTopOffset();
+            const int bbW = std::max(1, static_cast<int>(disp.x));
+            const int bbH = std::max(1, static_cast<int>(disp.y));
+            gpuCompositor.RenderToViewport(g_mainRenderTargetView, 0, topOff, bbW, std::max(1, bbH - topOff), bbW, bbH);
+            if (mediaRecorder.IsRecording()) {
+                mediaRecorder.SubmitVideoFrame(g_pd3dDeviceContext, gpuCompositor.GetOutputTexture());
+            }
+            // Restore full-window viewport + render target cleanly for ImGui overlays on top!
+            g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
+        }
+
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_pSwapChain->Present(1, 0);
     }
 
+    mediaRecorder.Shutdown();
+    kbmEngine.Shutdown();
+    gpuCompositor.Shutdown();
+    g_KbmEngine = nullptr;
+    g_OverlayCfg = nullptr;
+    g_OverlayUi = nullptr;
     ps5StatsOverlay.Destroy();
     ps5Wizard.JoinBackgroundTask();
     realGta6.Shutdown();
