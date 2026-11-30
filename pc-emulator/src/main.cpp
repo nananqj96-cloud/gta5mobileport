@@ -8,6 +8,7 @@
 #include <objbase.h>
 #include <dwmapi.h>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi.h>
 
 #include "imgui.h"
@@ -178,7 +179,7 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
     sd.Windowed = TRUE;
     sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
-    UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
     D3D_FEATURE_LEVEL featureLevel;
     const D3D_FEATURE_LEVEL featureLevels[2] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
 
@@ -186,13 +187,28 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
         featureLevels, 2, D3D11_SDK_VERSION,
         &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+    if (FAILED(res)) {
+        // Fallback if GPU driver doesn't expose VIDEO_SUPPORT
+        createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        res = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
+            featureLevels, 2, D3D11_SDK_VERSION,
+            &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+    }
     if (res == DXGI_ERROR_UNSUPPORTED) {
         res = D3D11CreateDeviceAndSwapChain(
-            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createFlags,
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             featureLevels, 2, D3D11_SDK_VERSION,
             &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
     }
     if (FAILED(res)) return false;
+
+    // Enable D3D11 multithread protection so WGC, GPU VideoProcessor, and Hardware H.264 MFT share the device safely
+    ID3D11Multithread* d3dMt = nullptr;
+    if (SUCCEEDED(g_pd3dDeviceContext->QueryInterface(IID_PPV_ARGS(&d3dMt))) && d3dMt) {
+        d3dMt->SetMultithreadProtected(TRUE);
+        d3dMt->Release();
+    }
 
     IDXGIDevice* dxgiDev = nullptr;
     if (SUCCEEDED(g_pd3dDevice->QueryInterface(IID_PPV_ARGS(&dxgiDev))) && dxgiDev) {
@@ -1047,7 +1063,10 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                         if (!mediaRecorder.StartRecording(g_pd3dDevice, rw, rh, overlayCfg)) {
                             app.ShowToast("Recorder error: " + mediaRecorder.GetStatus().lastError, th.danger);
                         } else {
-                            app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS H.264 MP4)", th.success);
+                            auto st = mediaRecorder.GetStatus();
+                            app.PushLog("[RECORDER] Started " + std::to_string(rw) + "x" + std::to_string(rh) +
+                                        " @ " + std::to_string(overlayCfg.recFps) + " FPS [" + st.encoderLabel + "]");
+                            app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS " + st.encoderLabel + ")", th.success);
                         }
                     }
                 }
@@ -3767,9 +3786,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             } else {
                 auto st = mediaRecorder.GetStatus();
                 app.PushLog("[RECORDER] Started " + std::to_string(rw) + "x" + std::to_string(rh) +
-                            " @ " + std::to_string(overlayCfg.recFps) + " FPS (" +
+                            " @ " + std::to_string(overlayCfg.recFps) + " FPS [" + st.encoderLabel + "] (" +
                             (st.dualSenseMicUsed ? "DualSense Mic" : (overlayCfg.recMicAudio ? st.activeMicName : "No Mic")) + ")");
-                app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS MP4" +
+                app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS " + st.encoderLabel +
                               (st.dualSenseMicUsed ? " + DualSense Mic)" : ")"), Palette::Emerald);
             }
         }

@@ -1464,11 +1464,13 @@ private:
         if (st.recording) {
             int s = static_cast<int>(st.durationSec);
             ImGui::TextColored(ImVec4(1.0f, 0.32f, 0.38f, 1.0f),
-                               "RECORDING LIVE: %02d:%02d  |  %.1f FPS (%llu frames, %llu dropped)  |  ~%.1f MB  |  Mic: %s",
+                               "RECORDING LIVE: %02d:%02d  |  %.1f FPS (%llu frames, %llu dropped)  |  %.1f MB  |  %s  |  Mic: %s",
                                s / 60, s % 60, st.encodedFps,
                                static_cast<unsigned long long>(st.framesEncoded),
                                static_cast<unsigned long long>(st.framesDropped),
-                               st.fileSizeMb, st.activeMicName.c_str());
+                               st.fileSizeMb,
+                               st.encoderLabel.empty() ? "H.264" : st.encoderLabel.c_str(),
+                               st.activeMicName.c_str());
         } else if (!st.lastSavedPath.empty()) {
             ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f),
                                "Last Saved (%.1f MB): %s", st.fileSizeMb, st.lastSavedPath.c_str());
