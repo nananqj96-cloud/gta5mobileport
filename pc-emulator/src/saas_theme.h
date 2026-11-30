@@ -55,6 +55,10 @@ struct SaasTheme {
     ImVec4 nebulaC;
     float  starIntensity = 0.85f;
     bool   shootingStars = true;
+
+    ImVec4 SidebarActiveBg() const {
+        return ImVec4(accentPrimary.x, accentPrimary.y, accentPrimary.z, 0.18f);
+    }
 };
 
 inline const std::array<SaasTheme, kSaasThemeCount>& GetSaasThemes() {
@@ -208,9 +212,16 @@ inline int& ActiveSaasThemeIndex() {
     return idx;
 }
 
+inline int GetActiveSaasThemeIndex() {
+    return std::clamp(ActiveSaasThemeIndex(), 0, kSaasThemeCount - 1);
+}
+
+inline const SaasTheme& GetSaasThemeByIndex(int idx) {
+    return GetSaasThemes()[std::clamp(idx, 0, kSaasThemeCount - 1)];
+}
+
 inline const SaasTheme& GetActiveTheme() {
-    int idx = std::clamp(ActiveSaasThemeIndex(), 0, kSaasThemeCount - 1);
-    return GetSaasThemes()[idx];
+    return GetSaasThemeByIndex(ActiveSaasThemeIndex());
 }
 
 inline void ApplyActiveSaasImGuiStyle() {

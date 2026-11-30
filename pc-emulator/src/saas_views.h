@@ -28,7 +28,7 @@ inline void RenderThemeStudioStrip(ImDrawList* dl, ImVec2 origin, float width,
     const float cardH = 112.0f;
 
     for (int i = 0; i < kSaasThemeCount; ++i) {
-        const SaasTheme& t = kSaasThemes[i];
+        const SaasTheme& t = GetSaasThemeByIndex(i);
         const bool selected = (i == activeIdx);
         ImVec2 c0(origin.x + i * (cardW + gap), origin.y);
         ImVec2 c1(c0.x + cardW, c0.y + cardH);
@@ -84,9 +84,9 @@ inline void RenderThemeStudioStrip(ImDrawList* dl, ImVec2 origin, float width,
             ColAlpha(ImVec4(t.accentPrimary.x, t.accentPrimary.y, t.accentPrimary.z, 0.14f), alpha));
         float halfMc = (mcW - 4.0f) * 0.5f;
         dl->AddRectFilled(ImVec2(mcX, pv0.y + 24.0f), ImVec2(mcX + halfMc, pv1.y - 6.0f),
-                          ColAlpha(t.surfaceElevated, alpha), 3.0f);
+                          ColAlpha(t.surfaceRaised, alpha), 3.0f);
         dl->AddRectFilled(ImVec2(mcX + halfMc + 4.0f, pv0.y + 24.0f), ImVec2(mcX + mcW, pv1.y - 6.0f),
-                          ColAlpha(t.surfaceElevated, alpha), 3.0f);
+                          ColAlpha(t.surfaceRaised, alpha), 3.0f);
         // Tiny accent dot inside preview
         dl->AddCircleFilled(ImVec2(mcX + 5.0f, pv0.y + 29.0f), 2.0f, ColAlpha(t.accentSecondary, alpha), 8);
         dl->AddCircleFilled(ImVec2(mcX + halfMc + 9.0f, pv0.y + 29.0f), 2.0f, ColAlpha(t.accentTertiary, alpha), 8);
@@ -105,7 +105,7 @@ inline void RenderThemeStudioStrip(ImDrawList* dl, ImVec2 origin, float width,
         dl->AddCircleFilled(ImVec2(c0.x + 40.0f, dotY), 4.5f, ColAlpha(t.accentTertiary, alpha), 12);
 
         const char* statusTag = selected ? "ACTIVE" : t.badge;
-        ImVec4 tagCol = selected ? t.accentSuccess : t.textMuted;
+        ImVec4 tagCol = selected ? t.success : t.textMuted;
         ImVec2 stSz = monoFont ? monoFont->CalcTextSizeA(10.5f, 999.0f, 0.0f, statusTag) : ImGui::CalcTextSize(statusTag);
         if (monoFont) {
             dl->AddText(monoFont, 10.5f, ImVec2(c1.x - stSz.x - 10.0f, dotY - 5.5f), ColAlpha(tagCol, alpha), statusTag);
@@ -234,7 +234,7 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
                 "Verified release history, engine milestones, and UI enhancements for ViceBox X.");
 
     // Top-right current build badge
-    DrawStatusPill(dl, ImVec2(x + w - 210.0f, topY + 6.0f), "v5.0.0 SAAS · UP TO DATE", th.accentSuccess, alpha, true);
+    DrawStatusPill(dl, ImVec2(x + w - 210.0f, topY + 6.0f), "v5.0.0 SAAS · UP TO DATE", th.success, alpha, true);
 
     // Hero Build Status Card
     const float bannerY = topY + 62.0f;
@@ -282,7 +282,7 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
         bool hov = ImGui::IsItemHovered();
         dl->AddRectFilled(cp, ImVec2(cp.x + cw, cp.y + 30.0f),
                           ColAlpha(sel ? ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.24f)
-                                       : (hov ? th.surfaceHover : th.surfaceBase), alpha), 8.0f);
+                                       : (hov ? th.surfaceRaised : th.surfaceBase), alpha), 8.0f);
         dl->AddRect(cp, ImVec2(cp.x + cw, cp.y + 30.0f),
                     ColAlpha(sel ? th.accentPrimary : th.borderHairline, (sel ? 0.85f : 1.0f) * alpha), 8.0f);
         dl->AddText(ImVec2(cp.x + 12.0f, cp.y + (30.0f - ts.y) * 0.5f),
@@ -339,7 +339,7 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
         float ty = c0.y + 14.0f;
         float vw = DrawSaasTag(cdl, ImVec2(tx, ty + 2.0f), rel.version, verCol, alpha, monoFont);
         float bw = DrawSaasTag(cdl, ImVec2(tx + vw + 8.0f, ty + 2.0f), rel.badge,
-                               isLatest ? th.accentSuccess : th.textMuted, alpha, monoFont);
+                               isLatest ? th.success : th.textMuted, alpha, monoFont);
 
         if (subtitleFont) {
             cdl->AddText(subtitleFont, 18.0f, ImVec2(tx + vw + bw + 18.0f, ty),
@@ -369,7 +369,7 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
 
             ImVec4 tagCol = (it.catId == 1) ? th.accentPrimary
                           : (it.catId == 2) ? th.accentSecondary
-                          : (it.catId == 3) ? th.accentSuccess : th.accentWarning;
+                          : (it.catId == 3) ? th.success : th.warning;
             float tw = DrawSaasTag(cdl, ImVec2(tx, iy + 2.0f), it.tagText, tagCol, alpha, monoFont);
             if (boldFont) {
                 cdl->AddText(boldFont, 14.5f, ImVec2(tx + tw + 10.0f, iy + 2.0f),

@@ -675,13 +675,13 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
         bool foc = ImGui::IsItemFocused();
 
         if (active) {
-            dl->AddRectFilled(bp, bpMax, ColAlpha(th.sidebarActiveBg, alpha), 9.0f);
+            dl->AddRectFilled(bp, bpMax, ColAlpha(th.SidebarActiveBg(), alpha), 9.0f);
             dl->AddRect(bp, bpMax, ColAlpha(ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.42f), alpha), 9.0f);
             // Crisp vertical SaaS active accent pill on left edge
             dl->AddRectFilled(ImVec2(bp.x + 2.0f, bp.y + 8.0f), ImVec2(bp.x + 5.0f, bpMax.y - 8.0f),
                               ColAlpha(th.accentPrimary, alpha), 2.0f);
         } else if (hov || foc) {
-            dl->AddRectFilled(bp, bpMax, ColAlpha(th.surfaceHover, 0.82f * alpha), 9.0f);
+            dl->AddRectFilled(bp, bpMax, ColAlpha(th.surfaceRaised, 0.82f * alpha), 9.0f);
             if (foc) dl->AddRect(bp, bpMax, ColAlpha(th.accentSecondary, 0.80f * alpha), 9.0f);
         }
 
@@ -740,7 +740,7 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
 
     const bool isPs5BgLive = exeHost.IsEmbedded() && realGta6.IsSessionActive();
     const char* rg6Badge = isPs5BgLive ? "LIVE" : (app.realGta6ReadyCache ? "READY" : "SETUP");
-    ImVec4 rg6BadgeCol   = isPs5BgLive ? th.accentSuccess : (app.realGta6ReadyCache ? th.accentSecondary : th.accentWarning);
+    ImVec4 rg6BadgeCol   = isPs5BgLive ? th.success : (app.realGta6ReadyCache ? th.accentSecondary : th.warning);
 
     drawSectionTitle("WORKSPACE");
     drawNavItem(0, "##snav_ov",   "Overview",                   nullptr,  th.accentPrimary, 0);
@@ -775,7 +775,7 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
         dl->AddRect(h0, h1, ColAlpha(th.borderHairline, alpha), 10.0f);
 
         ImGui::PushFont(fonts.mono);
-        dl->AddCircleFilled(ImVec2(h0.x + 13.0f, h0.y + 15.0f), 3.0f, ColAlpha(th.accentSuccess, alpha), 8);
+        dl->AddCircleFilled(ImVec2(h0.x + 13.0f, h0.y + 15.0f), 3.0f, ColAlpha(th.success, alpha), 8);
         dl->AddText(nullptr, 11.0f, ImVec2(h0.x + 22.0f, h0.y + 9.0f), ColAlpha(th.textSecondary, alpha), "ENGINE TELEMETRY");
 
         char line1[64], line2[64];
@@ -803,7 +803,7 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
             std::snprintf(did, sizeof(did), "##sbar_th_%d", ti);
             bool clicked = ImGui::InvisibleButton(did, ImVec2(18.0f, 18.0f));
             bool hov = ImGui::IsItemHovered();
-            const SaasTheme& tt = kSaasThemes[ti];
+            const SaasTheme& tt = GetSaasThemeByIndex(ti);
             if (ti == curThemeIdx || hov) {
                 dl->AddCircle(dc, 8.2f, ColAlpha(ti == curThemeIdx ? tt.textPrimary : tt.accentPrimary, alpha), 16, 1.5f);
             }
@@ -855,7 +855,7 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
         dl->AddRectFilled(so0, ImVec2(so0.x + 28.0f, so0.y + 28.0f),
                           ColAlpha(soHov ? ImVec4(0.88f, 0.20f, 0.30f, 0.30f) : th.surfaceSubtle, alpha), 7.0f);
         dl->AddRect(so0, ImVec2(so0.x + 28.0f, so0.y + 28.0f),
-                    ColAlpha(soHov ? th.accentDanger : th.borderHairline, alpha), 7.0f);
+                    ColAlpha(soHov ? th.danger : th.borderHairline, alpha), 7.0f);
         // Simple sign-out arrow icon
         ImU32 arrCol = ColAlpha(soHov ? th.textPrimary : th.textMuted, alpha);
         ImVec2 ac(so0.x + 14.0f, so0.y + 14.0f);
@@ -964,11 +964,11 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         const Ps5Btn btns[7] = {
             { "##ps5_back",  pcPort ? "< GTA VI" : "< WORKSPACE", 96.0f, th.textSecondary, 0 },
             { "##ps5_menu",  overlayUi.IsOpen() ? "CLOSE [U]" : "MENU [U]", 82.0f, th.accentPrimary, 4 },
-            { "##ps5_mouse", mouseLbl, 88.0f, hasAnalog ? th.accentSecondary : th.accentWarning, 6 },
+            { "##ps5_mouse", mouseLbl, 88.0f, hasAnalog ? th.accentSecondary : th.warning, 6 },
             { "##ps5_hud",   overlayCfg.inWindowDevOverlay ? "DEV LOG: ON" : "DEV LOG", 92.0f, th.accentSecondary, 1 },
-            { "##ps5_rec",   isRec ? "STOP REC" : "REC [F9]", 78.0f, isRec ? th.accentDanger : th.accentSuccess, 5 },
-            { "##ps5_full",  "FULL", 52.0f, th.accentWarning, 2 },
-            { "##ps5_disc",  pcPort ? "EXIT" : "DISCONNECT", 86.0f, th.accentDanger, 3 }
+            { "##ps5_rec",   isRec ? "STOP REC" : "REC [F9]", 78.0f, isRec ? th.danger : th.success, 5 },
+            { "##ps5_full",  "FULL", 52.0f, th.warning, 2 },
+            { "##ps5_disc",  pcPort ? "EXIT" : "DISCONNECT", 86.0f, th.danger, 3 }
         };
         float totalW = 0.0f;
         for (int i = 0; i < 7; ++i) totalW += btns[i].w + (i > 0 ? 5.0f : 0.0f);
@@ -1038,16 +1038,16 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                 } else if (b.action == 5) {
                     if (mediaRecorder.IsRecording()) {
                         mediaRecorder.StopRecording();
-                        app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", th.accentSuccess);
+                        app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", th.success);
                     } else {
                         int rw = gpuCompositor.GetOutputWidth();
                         int rh = gpuCompositor.GetOutputHeight();
                         if (rw < 320 || rh < 180) { rw = 1920; rh = 1080; }
                         rw &= ~1; rh &= ~1;
                         if (!mediaRecorder.StartRecording(g_pd3dDevice, rw, rh, overlayCfg)) {
-                            app.ShowToast("Recorder error: " + mediaRecorder.GetStatus().lastError, th.accentDanger);
+                            app.ShowToast("Recorder error: " + mediaRecorder.GetStatus().lastError, th.danger);
                         } else {
-                            app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS H.264 MP4)", th.accentSuccess);
+                            app.ShowToast("Recording started (" + std::to_string(overlayCfg.recFps) + " FPS H.264 MP4)", th.success);
                         }
                     }
                 }
@@ -1074,9 +1074,9 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
             { "##vp_xbox",   "XBOX",       54.0f, Palette::Emerald,  2 },
             { "##vp_viceos", "VICEOS",     64.0f, th.accentSecondary,3 },
             { "##vp_gta5",   "GTA V",      58.0f, th.accentTertiary, 4 },
-            { "##vp_full",   "FULLSCREEN", 88.0f, th.accentWarning,  5 },
+            { "##vp_full",   "FULLSCREEN", 88.0f, th.warning,  5 },
             { "##vp_stop",   isExeLive ? "STOP .EXE" : "STOP",
-                             isExeLive ? 78.0f : 52.0f, th.accentDanger, 6 }
+                             isExeLive ? 78.0f : 52.0f, th.danger, 6 }
         };
         float totalW = 0.0f;
         for (int i = 0; i < 7; ++i) totalW += btns[i].w + (i > 0 ? 5.0f : 0.0f);
@@ -1204,7 +1204,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         return clicked;
     };
 
-    if (drawWinBtn("##win_close", 0, 32.0f, th.accentDanger,
+    if (drawWinBtn("##win_close", 0, 32.0f, th.danger,
                    [&](ImVec2 c, ImU32 col) {
                        dl->AddLine(ImVec2(c.x - 4.2f, c.y - 4.2f), ImVec2(c.x + 4.2f, c.y + 4.2f), col, 1.5f);
                        dl->AddLine(ImVec2(c.x + 4.2f, c.y - 4.2f), ImVec2(c.x - 4.2f, c.y + 4.2f), col, 1.5f);
@@ -1212,7 +1212,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         PostMessageW(g_hWnd, WM_CLOSE, 0, 0);
     }
 
-    if (drawWinBtn("##win_max", 1, 32.0f, th.surfaceHover,
+    if (drawWinBtn("##win_max", 1, 32.0f, th.surfaceRaised,
                    [&](ImVec2 c, ImU32 col) {
                        dl->AddRect(ImVec2(c.x - 4.2f, c.y - 4.2f), ImVec2(c.x + 4.2f, c.y + 4.2f), col, 1.5f, 0, 1.4f);
                    })) {
@@ -1220,7 +1220,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         ShowWindow(g_hWnd, IsZoomed(g_hWnd) ? SW_RESTORE : SW_MAXIMIZE);
     }
 
-    if (drawWinBtn("##win_min", 2, 32.0f, th.surfaceHover,
+    if (drawWinBtn("##win_min", 2, 32.0f, th.surfaceRaised,
                    [&](ImVec2 c, ImU32 col) {
                        dl->AddLine(ImVec2(c.x - 4.5f, c.y + 2.0f), ImVec2(c.x + 4.5f, c.y + 2.0f), col, 1.5f);
                    })) {
@@ -1242,7 +1242,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     bool sfxHov = ImGui::IsItemHovered();
     app.hdrBtnHover[3] = ExpLerp(app.hdrBtnHover[3], sfxHov ? 1.0f : 0.0f, 14.0f, dt);
     dl->AddRectFilled(ImVec2(rightX, 12.0f), ImVec2(rightX + sfxW, 40.0f),
-                      ColAlpha(sfxHov ? th.surfaceHover : th.surfaceBase, 0.92f), 7.0f);
+                      ColAlpha(sfxHov ? th.surfaceRaised : th.surfaceBase, 0.92f), 7.0f);
     dl->AddRect(ImVec2(rightX, 12.0f), ImVec2(rightX + sfxW, 40.0f),
                 ColAlpha(sfx.IsMuted() ? th.borderHairline : th.accentSecondary, sfx.IsMuted() ? 1.0f : (0.40f + 0.35f * app.hdrBtnHover[3])), 7.0f);
     dl->AddText(fonts.mono, 11.5f, ImVec2(rightX + 9.0f, 12.0f + (28.0f - sfxTs.y) * 0.5f),
@@ -1259,7 +1259,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         bool thClick = ImGui::InvisibleButton("##hdr_theme_pill", ImVec2(thW, 28.0f));
         bool thHov = ImGui::IsItemHovered();
         dl->AddRectFilled(tp, ImVec2(tp.x + thW, tp.y + 28.0f),
-                          ColAlpha(thHov ? th.surfaceHover : th.surfaceBase, 0.94f), 7.0f);
+                          ColAlpha(thHov ? th.surfaceRaised : th.surfaceBase, 0.94f), 7.0f);
         dl->AddRect(tp, ImVec2(tp.x + thW, tp.y + 28.0f),
                     ColAlpha(thHov ? th.accentPrimary : th.borderHairline, 1.0f), 7.0f);
         dl->AddCircleFilled(ImVec2(tp.x + 12.0f, tp.y + 14.0f), 4.0f, ColAlpha(th.accentPrimary, 1.0f), 10);
@@ -1292,7 +1292,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
             bool clickedRes = ImGui::InvisibleButton("##resume_vp_btn", ImVec2(rW, 28.0f));
             bool rHov = ImGui::IsItemHovered();
             float pulse = 0.65f + 0.35f * std::sin(time * 4.0f);
-            ImVec4 rCol = canResumePs5 ? th.accentPrimary : (canResumeExe ? th.accentTertiary : th.accentSuccess);
+            ImVec4 rCol = canResumePs5 ? th.accentPrimary : (canResumeExe ? th.accentTertiary : th.success);
             dl->AddRectFilled(rp, ImVec2(rp.x + rW, rp.y + 28.0f),
                               ColAlpha(ImVec4(rCol.x, rCol.y, rCol.z, rHov ? 0.38f : (0.18f + 0.08f * pulse)), 1.0f), 7.0f);
             dl->AddRect(rp, ImVec2(rp.x + rW, rp.y + 28.0f),
@@ -1366,7 +1366,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     ImGui::PopFont();
     ly += 72.0f;
 
-    DrawStatusPill(dl, ImVec2(lx, ly), "ENGINE ONLINE · D3D11 SM5.0", th.accentSuccess, alpha, true);
+    DrawStatusPill(dl, ImVec2(lx, ly), "ENGINE ONLINE · D3D11 SM5.0", th.success, alpha, true);
     ly += 42.0f;
 
     ImGui::PushFont(fonts.subtitle);
@@ -1398,7 +1398,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     dl->AddText(fonts.mono, 11.0f, ImVec2(lx, themeRowY + 4.0f), ColAlpha(th.textMuted, alpha), "THEME");
     const int curThemeIdx = GetActiveSaasThemeIndex();
     for (int ti = 0; ti < kSaasThemeCount; ++ti) {
-        const SaasTheme& tt = kSaasThemes[ti];
+        const SaasTheme& tt = GetSaasThemeByIndex(ti);
         ImVec2 dc(lx + 64.0f + ti * 28.0f, themeRowY + 10.0f);
         ImGui::SetCursorPos(ImVec2(dc.x - 10.0f, dc.y - 10.0f));
         char lid[24];
@@ -1440,7 +1440,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
         std::string opLine = "OPERATOR: " + app.signedInUser + (app.isFoxxyDev ? "  [DEV ACCESS]" : "");
         ImVec2 opSz = ImGui::CalcTextSize(opLine.c_str());
         dl->AddText(ImVec2(rightX0 + (rightW - opSz.x) * 0.5f, cMin.y + 300.0f),
-                    ColAlpha(app.isFoxxyDev ? kDevGold : th.accentSuccess, 0.94f * alpha), opLine.c_str());
+                    ColAlpha(app.isFoxxyDev ? kDevGold : th.success, 0.94f * alpha), opLine.c_str());
         ImGui::PopFont();
 
         if (app.authTimer >= 0.85f) {
@@ -1523,7 +1523,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     y += 40.0f;
 
     if (!app.authError.empty()) {
-        dl->AddText(ImVec2(fieldX, y - 6.0f), ColAlpha(th.accentDanger, alpha), app.authError.c_str());
+        dl->AddText(ImVec2(fieldX, y - 6.0f), ColAlpha(th.danger, alpha), app.authError.c_str());
     }
 
     ImGui::SetCursorPos(ImVec2(fieldX, cMax.y - 84.0f));
@@ -1606,7 +1606,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
     float hx = h0.x + 22.0f;
     float hy = h0.y + 16.0f;
     DrawSaasTag(dl, ImVec2(hx, hy), isPs5BgLive ? "SESSION LIVE" : "FEATURED WORKSPACE",
-                isPs5BgLive ? th.accentSuccess : th.accentSecondary, alpha, fonts.mono);
+                isPs5BgLive ? th.success : th.accentSecondary, alpha, fonts.mono);
 
     ImGui::PushFont(fonts.subtitle);
     dl->AddText(ImVec2(hx, hy + 26.0f), ColAlpha(th.textPrimary, alpha),
@@ -1674,7 +1674,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
     std::snprintf(kVal3, sizeof(kVal3), "%.0f%% Sens", overlayCfg.mouseMasterSens * 100.0f);
     std::snprintf(kSub3, sizeof(kSub3), "%s", hasVigem ? "500Hz Analog DS4 Active" : "Click [U] for 360 Mouse");
     DrawSaasKpiCard(dl, ImVec2(x + 2.0f * (kpiW + kpiGap), kpiY), ImVec2(x + 2.0f * (kpiW + kpiGap) + kpiW, kpiY + kpiH),
-                    "MOUSE TRANSLATOR", kVal3, kSub3, hasVigem ? th.accentSuccess : th.accentWarning,
+                    "MOUSE TRANSLATOR", kVal3, kSub3, hasVigem ? th.success : th.warning,
                     std::clamp(overlayCfg.mouseMasterSens / 3.0f, 0.10f, 1.0f), alpha, fonts.title, fonts.mono);
 
     char kVal4[48], kSub4[64];
@@ -1682,7 +1682,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
     std::snprintf(kSub4, sizeof(kSub4), "%s", isPs5BgLive ? "In-window PS5 active" : (app.realGta6ReadyCache ? "DPAPI vault verified" : "Open Real GTA 6 to pair"));
     DrawSaasKpiCard(dl, ImVec2(x + 3.0f * (kpiW + kpiGap), kpiY), ImVec2(x + w, kpiY + kpiH),
                     "PS5 REMOTE PLAY", kVal4, kSub4,
-                    isPs5BgLive ? th.accentSuccess : (app.realGta6ReadyCache ? th.accentSecondary : th.accentWarning),
+                    isPs5BgLive ? th.success : (app.realGta6ReadyCache ? th.accentSecondary : th.warning),
                     isPs5BgLive ? 1.0f : (app.realGta6ReadyCache ? 0.72f : 0.22f), alpha, fonts.title, fonts.mono);
 
     // ---- 3. BOTTOM TWO-COLUMN SAAS WORKSPACE PANELS ----
@@ -1712,7 +1712,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
               GetConsoleTag(app.config.consoleTarget), th.accentSecondary, 2 },
             { "##q_upd", "Product Updates & Changelog",
               "Explore everything new in ViceBox X v5.0 SaaS & prior engine builds",
-              "v5.0", th.accentSuccess, 3 },
+              "v5.0", th.success, 3 },
             { "##q_cfg", app.isFoxxyDev ? "Foxxy Developer Suite" : "Settings & Theme Studio",
               app.isFoxxyDev ? "fitanyexe .EXE embedder, Dev Overlay & Fake FPS Limiter"
                              : "Switch SaaS themes, RAGE engine presets & PC enhancements",
@@ -1727,7 +1727,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
             ImGui::SetCursorPos(r0);
             bool clicked = ImGui::InvisibleButton(rows[i].id, ImVec2(r1.x - r0.x, rowH));
             bool hov = ImGui::IsItemHovered();
-            dl->AddRectFilled(r0, r1, ColAlpha(hov ? th.surfaceHover : th.surfaceSubtle, alpha), 8.0f);
+            dl->AddRectFilled(r0, r1, ColAlpha(hov ? th.surfaceRaised : th.surfaceSubtle, alpha), 8.0f);
             dl->AddRect(r0, r1, ColAlpha(hov ? rows[i].col : th.borderHairline, (hov ? 0.65f : 1.0f) * alpha), 8.0f);
 
             dl->AddCircleFilled(ImVec2(r0.x + 14.0f, r0.y + rowH * 0.5f), 3.5f, ColAlpha(rows[i].col, alpha), 10);
@@ -1766,7 +1766,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
         float ty = c0.y + 47.0f;
         float rowH = std::min(34.0f, (botH - 60.0f) / static_cast<float>(kSaasThemeCount) - 4.0f);
         for (int ti = 0; ti < kSaasThemeCount; ++ti) {
-            const SaasTheme& tt = kSaasThemes[ti];
+            const SaasTheme& tt = GetSaasThemeByIndex(ti);
             const bool sel = (ti == curIdx);
             ImVec2 r0(c0.x + 14.0f, ty), r1(c1.x - 14.0f, ty + rowH);
             ImGui::SetCursorPos(r0);
@@ -1775,7 +1775,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
             bool clicked = ImGui::InvisibleButton(oid, ImVec2(r1.x - r0.x, rowH));
             bool hov = ImGui::IsItemHovered();
 
-            dl->AddRectFilled(r0, r1, ColAlpha(sel ? th.sidebarActiveBg : (hov ? th.surfaceHover : th.surfaceSubtle), alpha), 8.0f);
+            dl->AddRectFilled(r0, r1, ColAlpha(sel ? th.SidebarActiveBg() : (hov ? th.surfaceRaised : th.surfaceSubtle), alpha), 8.0f);
             dl->AddRect(r0, r1, ColAlpha(sel ? tt.accentPrimary : th.borderHairline, (sel ? 0.85f : 1.0f) * alpha), 8.0f);
 
             dl->AddCircleFilled(ImVec2(r0.x + 15.0f, r0.y + rowH * 0.5f), 5.0f, ColAlpha(tt.accentPrimary, alpha), 12);
@@ -1789,7 +1789,7 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
             const char* lbl = sel ? "ACTIVE" : tt.badge;
             ImVec2 lsz = fonts.mono->CalcTextSizeA(10.5f, 999.0f, 0.0f, lbl);
             dl->AddText(fonts.mono, 10.5f, ImVec2(r1.x - lsz.x - 12.0f, r0.y + (rowH - lsz.y) * 0.5f),
-                        ColAlpha(sel ? th.accentSuccess : th.textMuted, alpha), lbl);
+                        ColAlpha(sel ? th.success : th.textMuted, alpha), lbl);
 
             if (clicked && !sel) {
                 SetActiveSaasTheme(ti);
@@ -3076,7 +3076,7 @@ static void RenderLogTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
         for (const auto& l : app.logs) all += l + "\n";
         ImGui::SetClipboardText(all.c_str());
         sfx.Play(SfxId::Click, 0.70f);
-        app.ShowToast("System log copied to clipboard.", th.accentSuccess);
+        app.ShowToast("System log copied to clipboard.", th.success);
     }
 
     // Filter Chips + Live Search Input Toolbar
@@ -3099,7 +3099,7 @@ static void RenderLogTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
         bool hov = ImGui::IsItemHovered();
         dl->AddRectFilled(cp, ImVec2(cp.x + cw, cp.y + 30.0f),
                           ColAlpha(sel ? ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.24f)
-                                       : (hov ? th.surfaceHover : th.surfaceBase), alpha), 7.0f);
+                                       : (hov ? th.surfaceRaised : th.surfaceBase), alpha), 7.0f);
         dl->AddRect(cp, ImVec2(cp.x + cw, cp.y + 30.0f),
                     ColAlpha(sel ? th.accentPrimary : th.borderHairline, (sel ? 0.85f : 1.0f) * alpha), 7.0f);
         dl->AddText(ImVec2(cp.x + 10.0f, cp.y + (30.0f - ts.y) * 0.5f),
@@ -3140,11 +3140,11 @@ static void RenderLogTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
             if (low.find(qLower) == std::string::npos) continue;
         }
         ImVec4 col = th.textSecondary;
-        if (line.find("[AUTH]") != std::string::npos || line.find("[LAUNCH]") != std::string::npos) col = th.accentSuccess;
+        if (line.find("[AUTH]") != std::string::npos || line.find("[LAUNCH]") != std::string::npos) col = th.success;
         else if (line.find("[DEV]") != std::string::npos) col = kDevGold;
         else if (line.find("[REALGTA6]") != std::string::npos || line.find("[KBM]") != std::string::npos) col = th.accentPrimary;
         else if (line.find("[HTTP]") != std::string::npos || line.find("[CONSOLE]") != std::string::npos) col = th.accentSecondary;
-        else if (line.find("ERROR") != std::string::npos || line.find("WARNING") != std::string::npos) col = th.accentWarning;
+        else if (line.find("ERROR") != std::string::npos || line.find("WARNING") != std::string::npos) col = th.warning;
         ImGui::TextColored(col, "%s", line.c_str());
         ++shown;
     }
