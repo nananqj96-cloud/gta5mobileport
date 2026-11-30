@@ -321,12 +321,6 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             return HTCLIENT;
         }
 
-        case WM_ACTIVATE:
-            if (LOWORD(wParam) != WA_INACTIVE && g_ExeHost) {
-                g_ExeHost->NotifyParentMoved();
-            }
-            break;
-
         case WM_MOVE:
             if (g_ViewportHost) g_ViewportHost->NotifyParentMoved();
             if (g_ExeHost)      g_ExeHost->NotifyParentMoved();
@@ -2458,8 +2452,6 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                 if (viewportHost.IsVisible()) viewportHost.Hide();
                 if (exeHost.IsActive() && !realGta6.IsSessionActive()) exeHost.Stop();
                 ExpandWindowForViewport(g_hWnd);
-                // ARM Win32 SetWinEventHook BEFORE launching chiaki.exe so it NEVER flashes a separate window!
-                exeHost.ArmPreLaunchHook(&devCtrl, overlayCfg.realGta6EmbedMode == 0);
                 RECT vpRect = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
                 std::string err;
                 if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {

@@ -197,20 +197,13 @@ public:
         std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
         cmdBuf.push_back(L'\0');
 
-        HANDLE hSuspendedThread = nullptr;
-        DWORD createFlags = CREATE_NEW_PROCESS_GROUP | (forEmbed ? CREATE_SUSPENDED : 0);
-
         if (CreateProcessW(
                 wPath.c_str(), cmdBuf.data(), nullptr, nullptr, inheritHandles,
-                createFlags, nullptr,
+                CREATE_NEW_PROCESS_GROUP, nullptr,
                 wDir.empty() ? nullptr : wDir.c_str(), &si, &pi)) {
             hProc = pi.hProcess;
             pid = pi.dwProcessId;
-            if (forEmbed) {
-                hSuspendedThread = pi.hThread;
-            } else {
-                CloseHandle(pi.hThread);
-            }
+            CloseHandle(pi.hThread);
             if (hPipeWrite) { CloseHandle(hPipeWrite); hPipeWrite = nullptr; }
             if (hJob) {
                 AssignProcessToJobObject(hJob, hProc);
@@ -256,14 +249,6 @@ public:
             if (fakeFpsEnabled_.load()) {
                 PushEventLocked("[FPSCAP] Target limiter engaged -> MAX " + std::to_string(fakeFpsLimit_.load()) + " FPS");
             }
-        }
-
-        // Now that targetPid_ is registered & Job Object is bound, resume the process so
-        // WinEventShowProc(EVENT_OBJECT_CREATE) intercepts its very first window with zero race!
-        if (hSuspendedThread) {
-            ResumeThread(hSuspendedThread);
-            CloseHandle(hSuspendedThread);
-            hSuspendedThread = nullptr;
         }
 
         stopSession_.store(false);

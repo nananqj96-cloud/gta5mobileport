@@ -12,6 +12,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -27,28 +28,23 @@
 namespace vicebox {
 
 /**
- * Native Win32 Embedded Executable Viewport Host (Aetherix v6.0 Bulletproof Containment).
+ * Native Win32 Embedded Executable Viewport Host (Aetherix v6.0 — 100% Async / Deadlock-Free).
  *
- * Guarantees that ANY target .exe (Real GTA 6 / chiaki-ng Qt6 OpenGL stream or fitanyexe)
- * runs strictly INSIDE the Aetherix window — NEVER opening or escaping as a separate
- * desktop/taskbar/Alt-Tab window:
+ * Built directly on the proven v5.0 non-blocking Win32 architecture (ZERO SetWinEventHook,
+ * ZERO AttachThreadInput, ZERO synchronous cross-process ShowWindow/SetWindowPos calls so
+ * Aetherix NEVER freezes or deadlocks):
  *
- *  - Mode 0 (Stealth GPU Compositor Containment — default for Real GTA 6):
- *      * Installs an out-of-context Win32 SetWinEventHook(EVENT_OBJECT_SHOW) that intercepts
- *        chiaki.exe windows the exact microsecond Qt6 creates/shows them (zero desktop flash!).
- *      * Evicts the HWND from Windows Taskbar & Alt-Tab (SW_HIDE -> WS_EX_TOOLWINDOW |
- *        WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED + LWA_ALPHA=1 -> SWP_FRAMECHANGED),
- *        disables DWM open/close animations & rounded borders, and locks its Z-order strictly
- *        behind Aetherix while Windows.Graphics.Capture reads its 100%-opaque DWM GPU surface
- *        at 60Hz zero-copy for Frame Gen, ReShade FX, Customizable GTA 6 Dev HUD & Recorder!
- *      * Uses AttachThreadInput foreground reclamation so chiaki.exe can NEVER pop in front.
- *      * Suppresses any stray sibling windows spawned by the target PID tree every frame.
- *      * Includes an automatic FallbackToTrueChildEmbed() safety net if WGC fails on an
- *        exotic GPU driver, seamlessly switching to true Win32 SetParent(WS_CHILD).
+ *  - Mode 0 (GPU Compositor Mode — default for Real GTA 6):
+ *      * Immediately docks chiaki.exe (settleDelayMs = 0), strips all native title bar & border
+ *        chrome, removes its Windows Taskbar entry via ITaskbarList::DeleteTab (without hiding
+ *        the HWND so WGC keeps 100% native OpenGL frames!), marks WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+ *        so it never appears in Alt+Tab, and pins it asynchronously (SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED)
+ *        inset strictly behind Aetherix while bringing Aetherix cleanly to the front.
+ *      * Aetherix's D3D11 SwapChain renders the live PS5 video + 30->60 Frame Gen + ReShade FX
+ *        + Customizable Rockstar Dev HUD + [U] Control Center + 60 FPS Recorder strictly inside Aetherix!
  *
- *  - Mode 1 (Direct Win32 WS_CHILD Embedding — fitanyexe & optional Real GTA 6 direct mode):
- *      * True Win32 SetParent(targetHwnd, containerHwnd) + WS_CHILD + SWP_FRAMECHANGED so the
- *        target window is physically parented inside Aetherix's client area.
+ *  - Mode 1 (Direct Win32 WS_CHILD Embed — fitanyexe & optional Real GTA 6 direct mode / WGC fallback):
+ *      * True Win32 SetParent(hwnd, containerHwnd) + WS_CHILD + SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED.
  */
 class EmbeddedExeHost {
 public:
@@ -86,7 +82,7 @@ public:
             RegisterClassExW(&wc);
 
             containerHwnd_ = CreateWindowExW(
-                0, clsName, L"Aetherix Embedded Viewport",
+                0, clsName, L"Aetherix Embedded EXE Viewport",
                 WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                 0, 54, 800, 600,
                 parentHwnd_, nullptr, hInst, nullptr);
@@ -108,23 +104,16 @@ public:
         return visible_ && IsEmbedded();
     }
 
-    bool IsCompositorCaptureMode() const { return compositorCaptureMode_; }
-    bool IsTrueChildMode() const { return childMode_; }
-
-    uint64_t GetDockedDurationMs() const {
-        if (!IsEmbedded() || dockedAtMs_ == 0) return 0ULL;
-        uint64_t now = GetTickCount64();
-        return (now >= dockedAtMs_) ? (now - dockedAtMs_) : 0ULL;
-    }
-
     HWND GetTargetHwnd() const {
         return targetHwndAtomic_.load();
     }
 
-    /**
-     * Returns the current screen-space rectangle of the Aetherix viewport below topOffsetPx
-     * so chiaki-ng can be pre-seeded with the exact initial geometry before docking.
-     */
+    uint64_t GetDockedDurationMs() const {
+        if (!IsEmbedded() || dockedAtMs_ == 0) return 0;
+        uint64_t now = GetTickCount64();
+        return (now > dockedAtMs_) ? (now - dockedAtMs_) : 0;
+    }
+
     RECT GetViewportScreenRect(int topOffsetPx) const {
         RECT out{ 120, 120, 1400, 840 };
         if (!parentHwnd_ || !IsWindow(parentHwnd_)) return out;
@@ -152,15 +141,9 @@ public:
     const std::string& ExeName() const { return exeName_; }
     const std::string& LastError() const { return lastError_; }
 
-    void ArmPreLaunchHook(DevTargetController* devCtrl, bool compositorCaptureMode = true) {
-        devCtrl_ = devCtrl;
-        compositorCaptureMode_ = compositorCaptureMode;
-        InstallShowInterceptHook();
-    }
-
     /**
      * Begins tracking the currently running DevTargetController .exe session and
-     * immediately intercepts + embeds its window strictly INSIDE Aetherix's viewport.
+     * automatically captures + embeds its main window strictly inside Aetherix's viewport.
      */
     void BeginAttach(DevTargetController* devCtrl, int topOffsetPx, int parentW, int parentH,
                      int settleDelayMs = 0, bool compositorCaptureMode = false) {
@@ -175,25 +158,23 @@ public:
         visible_ = false;
         settleDelayMs_ = std::max(0, settleDelayMs);
         compositorCaptureMode_ = compositorCaptureMode;
-        stealthEvicted_ = false;
         candidateHwnd_ = nullptr;
         candidateFirstSeenMs_ = 0;
         searchStartMs_ = GetTickCount64();
         dockedAtMs_ = 0;
         lastWatchdogMs_ = 0;
         childMode_ = false;
-
-        InstallShowInterceptHook();
-
-        if (onLog_) onLog_("[EMBED] Intercepting " + exeName_ +
+        if (onLog_) onLog_("[EMBED] Waiting for window of " + exeName_ +
                            (compositorCaptureMode_
-                                ? " in Stealth GPU Compositor mode (strictly inside Aetherix — zero separate window)..."
-                                : " in Direct Win32 Child Embed mode (SetParent inside Aetherix)..."));
+                                ? " to lock inside Aetherix GPU Compositor..."
+                                : " to dock directly inside Aetherix viewport..."));
     }
 
+    bool IsCompositorCaptureMode() const { return compositorCaptureMode_; }
+
     /**
-     * Safety net / user-selectable switch: converts an active Stealth GPU Compositor
-     * capture into true Win32 SetParent(WS_CHILD) directly inside Aetherix's container HWND.
+     * Safety net / user-selectable switch: converts an active GPU Compositor capture into
+     * true Win32 SetParent(WS_CHILD) directly inside Aetherix's container HWND (100% async).
      */
     bool FallbackToTrueChildEmbed(const char* reason = nullptr) {
         if (!IsEmbedded() || !targetHwnd_ || !IsWindow(targetHwnd_) || !containerHwnd_) return false;
@@ -201,9 +182,7 @@ public:
 
         HWND hwnd = targetHwnd_;
         compositorCaptureMode_ = false;
-        stealthEvicted_ = false;
 
-        // Clear layered stealth attributes so the child window renders crisply at 100% opacity!
         LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         ex &= ~(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
         ex |= WS_EX_TOOLWINDOW;
@@ -222,9 +201,8 @@ public:
             childMode_ = true;
             StripWindowChrome(hwnd, true);
             SetWindowPos(hwnd, HWND_TOP, cx, cy, cw, ch,
-                         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                         SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
             PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cw, ch));
-            SetFocus(hwnd);
             if (onLog_) {
                 onLog_(std::string("[EMBED] Switched ") + exeName_ +
                        " to Direct Win32 Child Embed (WS_CHILD inside Aetherix)" +
@@ -233,8 +211,6 @@ public:
             return true;
         }
 
-        // Owned borderless fallback if OS refuses SetParent (e.g. elevated process)
-        childMode_ = false;
         StripWindowChrome(hwnd, false);
         SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(parentHwnd_));
         SyncDockedOwnerBounds(true);
@@ -243,9 +219,9 @@ public:
     }
 
     /**
-     * Called every frame (~60Hz) on the main Win32 UI thread.
-     * Handles zero-flash capture, stray sibling suppression, per-frame anti-escape
-     * Z-order/stealth enforcement, and clean exit detection.
+     * Called once per frame on the main Win32 UI thread (100% non-blocking / async).
+     * Handles instant window capture, splash-screen auto-promotion, anti-escape style/Z-order
+     * enforcement, and clean exit detection.
      */
     void Tick(int topOffsetPx, int parentW, int parentH) {
         topOffsetPx_ = topOffsetPx;
@@ -260,24 +236,18 @@ public:
             if (!devCtrl_ || (!devCtrl_->IsTargetAlive() && (now - searchStartMs_) > 900ULL)) {
                 state_ = State::Error;
                 lastError_ = "The target application exited before opening a GUI window.";
-                UninstallShowInterceptHook();
                 if (onLog_) onLog_("[EMBED] ERROR: " + lastError_);
                 if (onError_) onError_(lastError_);
                 return;
             }
 
-            // Allow hidden/just-created windows right away in compositor mode so we cloak BEFORE first paint!
-            bool allowFallback = compositorCaptureMode_ || ((now - searchStartMs_) > 1800ULL);
+            bool allowFallback = (now - searchStartMs_) > 2200ULL;
             HWND found = FindBestTargetWindow(allowFallback, nullptr);
             if (found) {
                 if (settleDelayMs_ > 0) {
                     if (candidateHwnd_ != found) {
                         candidateHwnd_ = found;
                         candidateFirstSeenMs_ = now;
-                        if (compositorCaptureMode_) {
-                            // Even during settle, immediately cloak so it never flashes on desktop!
-                            ApplyCompositorStealth(found, true);
-                        }
                         return;
                     }
                     if ((now - candidateFirstSeenMs_) < static_cast<uint64_t>(settleDelayMs_)) {
@@ -291,7 +261,6 @@ public:
             if ((now - searchStartMs_) > 25000ULL) {
                 state_ = State::Error;
                 lastError_ = "Timed out waiting for " + exeName_ + " to create a visible window.";
-                UninstallShowInterceptHook();
                 if (onLog_) onLog_("[EMBED] ERROR: " + lastError_);
                 if (onError_) onError_(lastError_);
             }
@@ -303,12 +272,11 @@ public:
             bool procDead = (!devCtrl_ || !devCtrl_->IsTargetAlive());
 
             if (winGone && !procDead) {
-                HWND replacement = FindBestTargetWindow(compositorCaptureMode_, targetHwnd_);
+                HWND replacement = FindBestTargetWindow(false, targetHwnd_);
                 if (replacement) {
                     if (onLog_) onLog_("[EMBED] Main window transitioned — seamlessly re-docking inside Aetherix...");
                     targetHwnd_ = nullptr;
                     targetHwndAtomic_.store(nullptr);
-                    stealthEvicted_ = false;
                     DockWindow(replacement);
                     return;
                 }
@@ -326,54 +294,48 @@ public:
                 return;
             }
 
-            // Detect splash/launcher -> primary stream window promotion AND suppress ANY stray sibling windows!
-            if (visible_ && (now - lastWatchdogMs_) >= 80ULL) {
+            // Splash-screen / secondary main-window promotion during first 15 seconds
+            if (visible_ && (now - dockedAtMs_) < 15000ULL && (now - lastWatchdogMs_) >= 150ULL) {
                 HWND other = FindBestTargetWindow(false, targetHwnd_);
                 if (other && other != targetHwnd_) {
                     RECT br{};
                     GetWindowRect(other, &br);
                     int bw = br.right - br.left;
                     int bh = br.bottom - br.top;
-                    bool shouldPromote = ((now - dockedAtMs_) < 20000ULL) &&
-                                         (origW_ < 560 || origH_ < 360 || (bw > origW_ + 80 && bh > origH_ + 80));
-                    if (shouldPromote) {
-                        if (onLog_) onLog_("[EMBED] Adopted primary stream window inside Aetherix (hiding initial window)...");
-                        ShowWindow(targetHwnd_, SW_HIDE);
+                    if (origW_ < 560 || origH_ < 360 || (bw > origW_ + 80 && bh > origH_ + 80)) {
+                        if (onLog_) onLog_("[EMBED] Detected primary stream window — locking inside Aetherix...");
+                        ShowWindowAsync(targetHwnd_, SW_HIDE);
                         targetHwnd_ = nullptr;
                         targetHwndAtomic_.store(nullptr);
-                        stealthEvicted_ = false;
                         DockWindow(other);
                         return;
                     } else if (compositorCaptureMode_) {
-                        // Never allow a second visible window from chiaki.exe to float on desktop!
-                        ShowWindow(other, SW_HIDE);
+                        ShowWindowAsync(other, SW_HIDE);
                     }
                 }
             }
 
-            // PER-FRAME anti-escape enforcement:
-            // In compositor mode, if Qt6 ever stole focus or popped in front, immediately reclaim!
-            if (compositorCaptureMode_) {
-                if (GetForegroundWindow() == targetHwnd_) {
-                    ReclaimParentFocus();
-                }
-                if ((now - lastWatchdogMs_) >= 50ULL) {
-                    lastWatchdogMs_ = now;
+            // If target somehow stole foreground in compositor mode, immediately push it back
+            // behind Aetherix & bring Aetherix cleanly on top (100% async — never blocks!).
+            if (compositorCaptureMode_ && GetForegroundWindow() == targetHwnd_) {
+                RaiseParentWindow();
+                SyncCompositorBehindBounds(true);
+            }
+
+            // Periodic 100ms anti-escape watchdog: re-strip chrome & enforce strictly-behind Z-order
+            if ((now - lastWatchdogMs_) >= 100ULL) {
+                lastWatchdogMs_ = now;
+                if (compositorCaptureMode_) {
                     EnforceStrippedChromeAndBounds();
-                } else {
-                    SyncCompositorBehindBounds(false);
+                } else if (visible_) {
+                    EnforceStrippedChromeAndBounds();
+                } else if (!childMode_ && IsWindowVisible(targetHwnd_)) {
+                    ShowWindowAsync(targetHwnd_, SW_HIDE);
                 }
-            } else {
-                if ((now - lastWatchdogMs_) >= 80ULL) {
-                    lastWatchdogMs_ = now;
-                    if (visible_) {
-                        EnforceStrippedChromeAndBounds();
-                    } else if (!childMode_ && IsWindowVisible(targetHwnd_)) {
-                        ShowWindowAsync(targetHwnd_, SW_HIDE);
-                    }
-                } else if (visible_ && !childMode_) {
-                    SyncDockedOwnerBounds(false);
-                }
+            } else if (compositorCaptureMode_) {
+                SyncCompositorBehindBounds(false);
+            } else if (visible_ && !childMode_) {
+                SyncDockedOwnerBounds(false);
             }
         }
     }
@@ -387,7 +349,7 @@ public:
         if (compositorCaptureMode_) {
             ShowWindow(containerHwnd_, SW_HIDE);
             EnforceStrippedChromeAndBounds();
-            ReclaimParentFocus();
+            RaiseParentWindow();
             return;
         }
         int w = std::max(1, parentW_);
@@ -397,7 +359,6 @@ public:
         EnforceStrippedChromeAndBounds();
         if (targetHwnd_ && IsWindow(targetHwnd_)) {
             ShowWindowAsync(targetHwnd_, SW_SHOW);
-            SetFocus(targetHwnd_);
         }
     }
 
@@ -407,7 +368,6 @@ public:
             ShowWindow(containerHwnd_, SW_HIDE);
         }
         if (compositorCaptureMode_) {
-            // Keep stealth chiaki.exe pinned strictly behind Aetherix so WGC stays live seamlessly!
             SyncCompositorBehindBounds(false);
             if (parentHwnd_ && IsWindow(parentHwnd_)) {
                 SetFocus(parentHwnd_);
@@ -427,15 +387,19 @@ public:
         parentW_ = std::max(1, parentW);
         parentH_ = std::max(1, parentH);
         if (!containerHwnd_ || !IsWindow(containerHwnd_)) return;
-        int w = std::max(1, parentW_);
-        int h = std::max(1, parentH_ - topOffsetPx_);
+
         if (compositorCaptureMode_) {
-            if (IsEmbedded()) EnforceStrippedChromeAndBounds();
+            if (IsEmbedded()) SyncCompositorBehindBounds(false);
             return;
         }
-        MoveWindow(containerHwnd_, 0, topOffsetPx_, w, h, TRUE);
+
+        int w = std::max(1, parentW_);
+        int h = std::max(1, parentH_ - topOffsetPx_);
         if (visible_ && IsEmbedded()) {
+            SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             EnforceStrippedChromeAndBounds();
+        } else {
+            MoveWindow(containerHwnd_, 0, topOffsetPx_, w, h, FALSE);
         }
     }
 
@@ -448,27 +412,36 @@ public:
         }
     }
 
+    /**
+     * Cleanly closes the embedded target application and restores Aetherix's UI.
+     */
     void Stop() {
-        UninstallShowInterceptHook();
-        HWND hwnd = targetHwnd_;
-        if (hwnd && IsWindow(hwnd)) {
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        HWND oldTarget = targetHwnd_;
+        DevTargetController* ctrl = devCtrl_;
+        std::string name = exeName_;
+
+        DetachWindowOnly();
+        state_ = State::Idle;
+        devCtrl_ = nullptr;
+        exeName_.clear();
+        lastError_.clear();
+
+        if (oldTarget && IsWindow(oldTarget)) {
+            PostMessageW(oldTarget, WM_CLOSE, 0, 0);
         }
-        if (devCtrl_) {
-            for (int i = 0; i < 15; ++i) {
-                if (!devCtrl_->IsTargetAlive()) break;
-                Sleep(25);
-            }
-            if (devCtrl_->IsTargetAlive()) {
-                devCtrl_->TerminateAllTrackedProcesses();
-            }
-            devCtrl_->StopSession();
+        if (ctrl) {
+            ctrl->TerminateAllTrackedProcesses();
+            ctrl->StopSession();
         }
-        CleanupAfterExit();
+        if (parentHwnd_ && IsWindow(parentHwnd_)) {
+            SetFocus(parentHwnd_);
+        }
+        if (!name.empty() && onLog_) {
+            onLog_("[EMBED] Closed embedded application " + name);
+        }
     }
 
     void Shutdown() {
-        UninstallShowInterceptHook();
         if (IsActive()) {
             Stop();
         }
@@ -479,160 +452,32 @@ public:
     }
 
 private:
-    static inline EmbeddedExeHost* s_HookHost = nullptr;
-
-    static void CALLBACK WinEventShowProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
-                                          LONG idObject, LONG idChild, DWORD, DWORD) {
-        EmbeddedExeHost* self = s_HookHost;
-        if (!self || !self->devCtrl_) return;
-        if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd || !IsWindow(hwnd)) return;
-        if (hwnd == self->parentHwnd_ || hwnd == self->containerHwnd_) return;
-        if (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_SHOW && event != EVENT_SYSTEM_FOREGROUND) return;
-
-        DWORD pid = 0;
-        GetWindowThreadProcessId(hwnd, &pid);
-        if (pid == 0 || pid == GetCurrentProcessId()) return;
-
-        auto pids = self->devCtrl_->GetTrackedPids();
-        if (std::find(pids.begin(), pids.end(), pid) == pids.end()) return;
-
-        wchar_t cls[128]{};
-        GetClassNameW(hwnd, cls, 128);
-        if (IsIgnoredSystemClass(cls)) return;
-
-        // Skip child / owned / message-only internal widgets!
-        if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) != 0) return;
-        if (GetWindow(hwnd, GW_OWNER) != nullptr) return;
-
-        // Mode 1 (Direct Win32 WS_CHILD Embed): strip taskbar/chrome & pin behind Aetherix on create/show
-        // so zero separate desktop window or taskbar icon EVER flashes before DockWindow calls SetParent!
-        if (!self->compositorCaptureMode_) {
-            if (event == EVENT_SYSTEM_FOREGROUND) return;
-            if (self->childMode_ && self->targetHwnd_ == hwnd &&
-                GetAncestor(hwnd, GA_PARENT) == self->containerHwnd_) {
-                return; // Already safely docked as WS_CHILD inside Aetherix!
+    static void RemoveFromWindowsTaskbar(HWND hwnd) {
+        if (!hwnd || !IsWindow(hwnd)) return;
+        // Standard Windows Shell ITaskbarList GUIDs (inline so zero extra uuid.lib needed)
+        static const GUID kClsidTaskbarList = {
+            0x56FDF344, 0xFD6D, 0x11D0, { 0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90 }
+        };
+        static const GUID kIidTaskbarList = {
+            0x56FDF342, 0xFD6D, 0x11D0, { 0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90 }
+        };
+        ITaskbarList* pTaskbar = nullptr;
+        HRESULT hr = CoCreateInstance(kClsidTaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                      kIidTaskbarList, reinterpret_cast<void**>(&pTaskbar));
+        if (SUCCEEDED(hr) && pTaskbar) {
+            if (SUCCEEDED(pTaskbar->HrInit())) {
+                pTaskbar->DeleteTab(hwnd);
             }
-            if (!self->targetHwnd_ || hwnd == self->targetHwnd_) {
-                if (event == EVENT_OBJECT_CREATE) {
-                    // Pre-set WS_EX_TOOLWINDOW before Qt6's first ShowWindow so taskbar never flashes!
-                    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
-                    ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-                    constexpr DWORD kDwmAttrTransitions = 3;
-                    BOOL disableAnim = TRUE;
-                    DwmSetWindowAttribute(hwnd, kDwmAttrTransitions, &disableAnim, sizeof(disableAnim));
-                } else {
-                    RECT nr{};
-                    if (!GetWindowRect(hwnd, &nr) || (nr.right - nr.left) < 120 || (nr.bottom - nr.top) < 90) return;
-                    self->StripWindowChrome(hwnd, false);
-                    self->SyncCompositorBehindBounds(true, hwnd);
-                }
-            }
-            return;
-        }
-
-        // Mode 0 (Stealth GPU Compositor): instant zero-flash interception on CREATE/SHOW/FOREGROUND!
-        if (event == EVENT_SYSTEM_FOREGROUND) {
-            self->ReclaimParentFocus();
-            if (self->targetHwnd_ && IsWindow(self->targetHwnd_)) {
-                self->SyncCompositorBehindBounds(true);
-            }
-            return;
-        }
-
-        if (event == EVENT_OBJECT_CREATE) {
-            // Pre-cloak BEFORE Qt6 calls ShowWindow — zero taskbar button, zero desktop flash,
-            // NEVER resizes internal 0x0 helper widgets and NEVER sets WS_EX_LAYERED (keeps OpenGL WGL & WGC 100% native!).
-            LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW | WS_EX_LAYERED);
-            ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-            constexpr DWORD kDwmAttrTransitions = 3;
-            BOOL disableAnim = TRUE;
-            DwmSetWindowAttribute(hwnd, kDwmAttrTransitions, &disableAnim, sizeof(disableAnim));
-            return;
-        }
-
-        // EVENT_OBJECT_SHOW: ignore tiny invisible/helper widgets
-        RECT nr{};
-        if (!GetWindowRect(hwnd, &nr) || (nr.right - nr.left) < 120 || (nr.bottom - nr.top) < 90) return;
-
-        // Pin the newly shown chiaki.exe window strictly behind Aetherix BEFORE it can appear in front!
-        if (!self->targetHwnd_ || hwnd == self->targetHwnd_) {
-            LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
-            self->ApplyCompositorStealth(hwnd, needsEvict);
-            self->ReclaimParentFocus();
-        } else {
-            // Suppress stray secondary window immediately if it's smaller than our live target
-            RECT tr{};
-            GetWindowRect(self->targetHwnd_, &tr);
-            int tw = tr.right - tr.left, th = tr.bottom - tr.top;
-            int nw = nr.right - nr.left, nh = nr.bottom - nr.top;
-            if (nw > tw + 80 && nh > th + 80) {
-                LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
-                self->ApplyCompositorStealth(hwnd, needsEvict);
-            } else {
-                ShowWindow(hwnd, SW_HIDE);
-            }
+            pTaskbar->Release();
         }
     }
 
-    void InstallShowInterceptHook() {
-        UninstallShowInterceptHook();
-        s_HookHost = this;
-        winEventShowHook_ = SetWinEventHook(
-            EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW,
-            nullptr, WinEventShowProc,
-            0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-        winEventFgHook_ = SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
-            nullptr, WinEventShowProc,
-            0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    }
-
-    void UninstallShowInterceptHook() {
-        if (winEventShowHook_) {
-            UnhookWinEvent(winEventShowHook_);
-            winEventShowHook_ = nullptr;
-        }
-        if (winEventFgHook_) {
-            UnhookWinEvent(winEventFgHook_);
-            winEventFgHook_ = nullptr;
-        }
-        if (s_HookHost == this) {
-            s_HookHost = nullptr;
-        }
-    }
-
-    void ReclaimParentFocus() {
+    void RaiseParentWindow() {
         if (!parentHwnd_ || !IsWindow(parentHwnd_) || IsIconic(parentHwnd_)) return;
-        HWND fg = GetForegroundWindow();
-        if (fg == parentHwnd_) return;
-
-        // Only steal foreground back when it's our own embedded target process (never hijack other apps!)
-        bool fgIsTarget = (targetHwnd_ && fg == targetHwnd_);
-        if (!fgIsTarget && fg && devCtrl_) {
-            DWORD fgPid = 0;
-            GetWindowThreadProcessId(fg, &fgPid);
-            auto pids = devCtrl_->GetTrackedPids();
-            if (std::find(pids.begin(), pids.end(), fgPid) != pids.end()) {
-                fgIsTarget = true;
-            }
-        }
-        if (!fgIsTarget && fg != nullptr) return;
-
-        DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-        DWORD myTid = GetCurrentThreadId();
-        bool attached = (fgTid != 0 && fgTid != myTid && AttachThreadInput(fgTid, myTid, TRUE) != FALSE);
+        SetWindowPos(parentHwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         BringWindowToTop(parentHwnd_);
         SetForegroundWindow(parentHwnd_);
         SetFocus(parentHwnd_);
-        if (attached) {
-            AttachThreadInput(fgTid, myTid, FALSE);
-        }
     }
 
     static LRESULT CALLBACK ContainerWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -657,7 +502,7 @@ private:
 
     static bool IsIgnoredSystemClass(const wchar_t* cls) {
         if (!cls || !cls[0]) return true;
-        // IMPORTANT: NEVER skip L"Qt6QWindowIcon" — that is the main window class name of chiaki-ng (Qt 6)!
+        // NEVER skip Qt6QWindowIcon — that is chiaki-ng's primary streaming window!
         static const wchar_t* kSkip[] = {
             L"IME", L"MSCTFIME UI", L"CicMarshalWndClass",
             L"tooltips_class32", L"DummyDWMListenerWindow",
@@ -671,8 +516,7 @@ private:
         if (wcsstr(cls, L"ToolTip") != nullptr ||
             wcsstr(cls, L"Popup") != nullptr ||
             wcsstr(cls, L"Internal_Widget") != nullptr ||
-            wcsstr(cls, L"QEventDispatcher") != nullptr ||
-            wcsstr(cls, L"MessageWindow") != nullptr) {
+            wcsstr(cls, L"QEventDispatcher") != nullptr) {
             return true;
         }
         return false;
@@ -710,14 +554,10 @@ private:
         if (owner != nullptr && (w < 480 || h < 270)) return TRUE;
 
         LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        // NOTE: Do NOT skip WS_EX_TOOLWINDOW if our own WinEvent hook already pre-cloaked it!
-        bool alreadyStealthed = ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ==
-                                 (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
-        if ((exStyle & WS_EX_TOOLWINDOW) && !alreadyStealthed && !ctx->allowFallback) return TRUE;
+        if ((exStyle & WS_EX_TOOLWINDOW) && !ctx->allowFallback) return TRUE;
 
         int64_t score = static_cast<int64_t>(w) * static_cast<int64_t>(h);
         if (vis) score += 2000000LL;
-        if (alreadyStealthed) score += 1000000LL;
         if (owner == nullptr) score += 1500000LL;
         if (w >= 320 && h >= 200) score += 1000000LL;
         if (!isConsole) score += 500000LL;
@@ -745,10 +585,6 @@ private:
     void StripWindowChrome(HWND hwnd, bool asChild) {
         if (!hwnd || !IsWindow(hwnd)) return;
 
-        if (GetMenu(hwnd) != nullptr) {
-            SetMenu(hwnd, nullptr);
-        }
-
         LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         constexpr LONG_PTR kStripMask =
             WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME |
@@ -768,7 +604,7 @@ private:
             WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE |
             WS_EX_STATICEDGE | WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW;
         exStyle &= ~kExStripMask;
-        exStyle |= WS_EX_TOOLWINDOW; // Keep completely off the Windows taskbar & Alt+Tab!
+        exStyle |= WS_EX_TOOLWINDOW; // Keep completely off Alt+Tab!
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle);
 
         // Disable Windows 11 rounded corners & DWM open/close animations
@@ -779,33 +615,6 @@ private:
         constexpr DWORD kDwmAttrCornerPref = 33; // DWMWA_WINDOW_CORNER_PREFERENCE
         DWORD noRound = 1;                       // DWMWCP_DONOTROUND
         DwmSetWindowAttribute(hwnd, kDwmAttrCornerPref, &noRound, sizeof(noRound));
-    }
-
-    void ApplyCompositorStealth(HWND hwnd, bool forceShellEvict) {
-        if (!hwnd || !IsWindow(hwnd)) return;
-
-        if (IsZoomed(hwnd)) {
-            ShowWindow(hwnd, SW_RESTORE);
-        }
-
-        // CRITICAL WIN32 SHELL RULE: To remove an already-created top-level window from
-        // Windows Taskbar & Alt-Tab permanently, hide it before switching WS_EX_APPWINDOW ->
-        // WS_EX_TOOLWINDOW and then re-show strictly behind parentHwnd_ with SWP_NOACTIVATE!
-        if (forceShellEvict && IsWindowVisible(hwnd)) {
-            ShowWindow(hwnd, SW_HIDE);
-        }
-
-        StripWindowChrome(hwnd, false);
-
-        // Keep 100% native OpenGL WGL / WGC surface (NO WS_EX_LAYERED!) while hiding completely
-        // from Windows Taskbar, Alt-Tab, focus, and mouse hit-testing — occluded strictly behind Aetherix!
-        LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW | WS_EX_LAYERED);
-        ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-
-        stealthEvicted_ = true;
-        SyncCompositorBehindBounds(true, hwnd);
     }
 
     void ComputeChildTargetRect(int containerW, int containerH, int& outX, int& outY, int& outW, int& outH) const {
@@ -836,7 +645,7 @@ private:
         if (!hwnd || !IsWindow(hwnd) || !containerHwnd_) return;
 
         if (IsZoomed(hwnd) || IsIconic(hwnd)) {
-            ShowWindow(hwnd, SW_RESTORE);
+            ShowWindowAsync(hwnd, SW_RESTORE);
         }
 
         RECT rc{};
@@ -854,38 +663,41 @@ private:
         ComputeChildTargetRect(w, h, cx, cy, cw, ch);
 
         if (compositorCaptureMode_) {
-            // Mode 0 (Aetherix Stealth GPU Compositor): Borderless, zero-taskbar,
-            // zero-Alt-Tab, click-through top-level source occluded strictly behind Aetherix's
-            // viewport while Aetherix's D3D11 SwapChain renders the live PS5 video + Frame Gen
-            // + ReShade FX + Customizable Rockstar Dev HUD + [U] Control Center directly INSIDE Aetherix!
+            // Mode 0 (Aetherix GPU Compositor): Borderless, zero-taskbar, zero-Alt-Tab source
+            // pinned asynchronously strictly BEHIND Aetherix's viewport while Aetherix's D3D11
+            // SwapChain renders Frame Gen + ReShade FX + Rockstar Dev HUD + [U] Menu on top!
             childMode_ = false;
             ShowWindow(containerHwnd_, SW_HIDE);
-            LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
-            ApplyCompositorStealth(hwnd, needsEvict);
-            ReclaimParentFocus();
-            if (onLog_) onLog_("[EMBED] Locked " + exeName_ + " strictly INSIDE Aetherix (Stealth GPU Compositor — zero separate window)");
+            StripWindowChrome(hwnd, false);
+            LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
+            ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            RemoveFromWindowsTaskbar(hwnd);
+            SyncCompositorBehindBounds(true);
+            RaiseParentWindow();
+            if (onLog_) onLog_("[EMBED] Locked " + exeName_ + " inside Aetherix GPU Compositor (FrameGen + ReShade + Dev HUD active)");
         } else {
             SetWindowPos(containerHwnd_, HWND_TOP, 0, topOffsetPx_, w, h, SWP_SHOWWINDOW);
             ShowWindow(containerHwnd_, SW_SHOW);
 
-            // Mode 1: True Win32 SetParent child embedding inside Aetherix's viewport!
-            ShowWindow(hwnd, SW_HIDE);
+            // Mode 1: True Win32 SetParent child embedding directly inside Aetherix's viewport!
             SetLastError(0);
             SetParent(hwnd, containerHwnd_);
 
             if (GetAncestor(hwnd, GA_PARENT) == containerHwnd_) {
                 childMode_ = true;
                 StripWindowChrome(hwnd, true);
+                RemoveFromWindowsTaskbar(hwnd);
                 SetWindowPos(hwnd, HWND_TOP, cx, cy, cw, ch,
-                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                             SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
                 PostMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cw, ch));
-                SetFocus(hwnd);
-                if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " directly INSIDE Aetherix window (true WS_CHILD HWND, zero separate window)");
+                if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " directly INSIDE Aetherix window (true WS_CHILD HWND)");
             } else {
                 // Mode 2 Fallback: Seamless borderless owned docking locked to container screen rect
                 childMode_ = false;
                 StripWindowChrome(hwnd, false);
+                RemoveFromWindowsTaskbar(hwnd);
                 SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(parentHwnd_));
                 SyncDockedOwnerBounds(true);
                 if (onLog_) onLog_("[EMBED] Docked " + exeName_ + " flush inside Aetherix window (borderless owned fallback)");
@@ -900,31 +712,25 @@ private:
         if (onDocked_) onDocked_(exeName_);
     }
 
-    void SyncCompositorBehindBounds(bool frameChanged, HWND overrideHwnd = nullptr) {
-        HWND hwnd = overrideHwnd ? overrideHwnd : targetHwnd_;
-        if (!hwnd || !IsWindow(hwnd) || !parentHwnd_ || !IsWindow(parentHwnd_)) return;
+    void SyncCompositorBehindBounds(bool frameChanged) {
+        if (!targetHwnd_ || !IsWindow(targetHwnd_) || !parentHwnd_ || !IsWindow(parentHwnd_)) return;
         if (IsIconic(parentHwnd_)) {
-            if (!IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE);
+            if (!IsIconic(targetHwnd_)) ShowWindowAsync(targetHwnd_, SW_SHOWMINNOACTIVE);
             return;
         }
-        if (IsIconic(hwnd)) {
-            ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+        if (IsIconic(targetHwnd_)) {
+            ShowWindowAsync(targetHwnd_, SW_SHOWNOACTIVATE);
         }
         RECT vp = GetViewportScreenRect(topOffsetPx_);
-        // Inset by 8px strictly inside Aetherix's opaque viewport so chiaki.exe edges NEVER peek out!
-        int x = vp.left + 8;
-        int y = vp.top + 8;
-        int w = std::max(320, static_cast<int>(vp.right - vp.left) - 16);
-        int h = std::max(180, static_cast<int>(vp.bottom - vp.top) - 16);
-
-        UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        if (frameChanged) {
-            flags |= SWP_FRAMECHANGED;
-        } else {
-            flags |= SWP_ASYNCWINDOWPOS;
-        }
-        // hWndInsertAfter = parentHwnd_ locks targetHwnd_ strictly BEHIND Aetherix in Z-order!
-        SetWindowPos(hwnd, parentHwnd_, x, y, w, h, flags);
+        // Inset by 6px strictly inside Aetherix's opaque viewport so chiaki.exe edges NEVER peek out!
+        int x = vp.left + 6;
+        int y = vp.top + 6;
+        int w = std::max(320, static_cast<int>(vp.right - vp.left) - 12);
+        int h = std::max(180, static_cast<int>(vp.bottom - vp.top) - 12);
+        UINT flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if (frameChanged) flags |= SWP_FRAMECHANGED;
+        // hWndInsertAfter = parentHwnd_ keeps targetHwnd_ strictly BEHIND Aetherix!
+        SetWindowPos(targetHwnd_, parentHwnd_, x, y, w, h, flags);
     }
 
     void EnforceStrippedChromeAndBounds() {
@@ -937,20 +743,22 @@ private:
         LONG_PTR style = GetWindowLongPtrW(targetHwnd_, GWL_STYLE);
         LONG_PTR exStyle = GetWindowLongPtrW(targetHwnd_, GWL_EXSTYLE);
         bool dirtyStyle = ((style & (WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU | WS_MAXIMIZE)) != 0) ||
-                          ((exStyle & WS_EX_APPWINDOW) != 0) ||
-                          (GetMenu(targetHwnd_) != nullptr);
+                          ((exStyle & WS_EX_APPWINDOW) != 0);
 
         if (compositorCaptureMode_) {
-            constexpr LONG_PTR kRequiredStealthEx = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
-            if ((exStyle & kRequiredStealthEx) != kRequiredStealthEx) {
+            constexpr LONG_PTR kReqEx = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            if ((exStyle & kReqEx) != kReqEx) {
                 dirtyStyle = true;
             }
-            if (dirtyStyle || !stealthEvicted_) {
-                bool needShellEvict = ((exStyle & WS_EX_APPWINDOW) != 0) || ((exStyle & WS_EX_TOOLWINDOW) == 0);
-                ApplyCompositorStealth(targetHwnd_, needShellEvict);
-            } else {
-                SyncCompositorBehindBounds(false);
+            if (dirtyStyle) {
+                StripWindowChrome(targetHwnd_, false);
+                LONG_PTR ex = GetWindowLongPtrW(targetHwnd_, GWL_EXSTYLE);
+                ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
+                ex |= kReqEx;
+                SetWindowLongPtrW(targetHwnd_, GWL_EXSTYLE, ex);
+                RemoveFromWindowsTaskbar(targetHwnd_);
             }
+            SyncCompositorBehindBounds(dirtyStyle);
             return;
         }
 
@@ -1005,19 +813,17 @@ private:
         int h = std::max(1, static_cast<int>(sr.bottom - sr.top));
         int cx = 0, cy = 0, cw = w, ch = h;
         ComputeChildTargetRect(w, h, cx, cy, cw, ch);
-        UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        flags |= frameChanged ? SWP_FRAMECHANGED : SWP_ASYNCWINDOWPOS;
+        UINT flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if (frameChanged) flags |= SWP_FRAMECHANGED;
         SetWindowPos(targetHwnd_, HWND_TOP, sr.left + cx, sr.top + cy, cw, ch, flags);
     }
 
     void DetachWindowOnly() {
-        UninstallShowInterceptHook();
         targetHwnd_ = nullptr;
         targetHwndAtomic_.store(nullptr);
         candidateHwnd_ = nullptr;
         childMode_ = false;
         compositorCaptureMode_ = false;
-        stealthEvicted_ = false;
         visible_ = false;
         lostWinAtMs_ = 0;
         if (containerHwnd_ && IsWindow(containerHwnd_)) {
@@ -1042,15 +848,12 @@ private:
     HWND candidateHwnd_ = nullptr;
     std::atomic<HWND> targetHwndAtomic_{nullptr};
     DevTargetController* devCtrl_ = nullptr;
-    HWINEVENTHOOK winEventShowHook_ = nullptr;
-    HWINEVENTHOOK winEventFgHook_ = nullptr;
 
     State state_ = State::Idle;
     bool visible_ = false;
     bool supersample720p_ = false;
     bool childMode_ = false;
     bool compositorCaptureMode_ = false;
-    bool stealthEvicted_ = false;
     int topOffsetPx_ = 54;
     int parentW_ = 1280;
     int parentH_ = 720;
