@@ -65,26 +65,26 @@ inline void DrawStarSparkle(ImDrawList* dl, ImVec2 c, float size, ImVec4 col, fl
     dl->AddCircleFilled(c, std::max(1.0f, size * 0.28f), ColAlpha(Palette::Starlight, alpha), 8);
 }
 
-// ==================== VECTOR LOGO: VICEBOX X COSMIC ECLIPSE (THEME-AWARE) ====================
+// ==================== VECTOR LOGO: AETHERIX PRISM-ORBIT "A" (THEME-AWARE) ====================
 inline void DrawViceBoxLogo(ImDrawList* dl, ImVec2 center, float radius, float time, float alpha = 1.0f) {
     const SaasTheme& th = GetActiveTheme();
-    dl->AddCircleFilled(center, radius * 1.75f, ColAlpha(ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.13f), alpha), 32);
-    dl->AddCircleFilled(center, radius * 1.25f, ColAlpha(ImVec4(th.accentSecondary.x, th.accentSecondary.y, th.accentSecondary.z, 0.14f), alpha), 28);
+    dl->AddCircleFilled(center, radius * 1.75f, ColAlpha(ImVec4(th.accentPrimary.x, th.accentPrimary.y, th.accentPrimary.z, 0.14f), alpha), 32);
+    dl->AddCircleFilled(center, radius * 1.25f, ColAlpha(ImVec4(th.accentSecondary.x, th.accentSecondary.y, th.accentSecondary.z, 0.15f), alpha), 28);
 
-    // Tilted celestial planetary orbit ellipse
+    // Tilted celestial orbital halo
     constexpr int kOrbSegs = 28;
     ImVec2 prevPt{};
     const float tilt = -0.34f;
     const float ct = std::cos(tilt), st = std::sin(tilt);
-    const float rx = radius * 1.46f;
-    const float ry = radius * 0.40f;
+    const float rx = radius * 1.48f;
+    const float ry = radius * 0.38f;
     for (int i = 0; i <= kOrbSegs; ++i) {
         float a = (static_cast<float>(i) / static_cast<float>(kOrbSegs)) * 6.2831853f;
         float lx = std::cos(a) * rx;
         float ly = std::sin(a) * ry;
         ImVec2 pt(center.x + lx * ct - ly * st, center.y + lx * st + ly * ct);
         if (i > 0) {
-            float front = (std::sin(a) > 0.0f) ? 0.50f : 0.16f;
+            float front = (std::sin(a) > 0.0f) ? 0.52f : 0.16f;
             dl->AddLine(prevPt, pt, ColAlpha(th.accentSecondary, front * alpha), 1.25f);
         }
         prevPt = pt;
@@ -94,25 +94,33 @@ inline void DrawViceBoxLogo(ImDrawList* dl, ImVec2 center, float radius, float t
 
     float a0 = time * 0.80f;
     dl->PathArcTo(center, radius * 0.92f, a0, a0 + 2.35f, 24);
-    dl->PathStroke(ColAlpha(th.accentPrimary, 0.94f * alpha), 0, std::max(1.5f, radius * 0.12f));
+    dl->PathStroke(ColAlpha(th.accentPrimary, 0.95f * alpha), 0, std::max(1.5f, radius * 0.12f));
     dl->PathArcTo(center, radius * 0.92f, a0 + 3.14159f, a0 + 3.14159f + 2.25f, 24);
-    dl->PathStroke(ColAlpha(th.accentSecondary, 0.94f * alpha), 0, std::max(1.5f, radius * 0.12f));
+    dl->PathStroke(ColAlpha(th.accentSecondary, 0.95f * alpha), 0, std::max(1.5f, radius * 0.12f));
 
     dl->AddCircle(center, radius, ColAlpha(th.borderStrong, alpha), 28, 1.0f);
 
-    float d = radius * 0.43f;
-    float thick = std::max(1.9f, radius * 0.20f);
-    dl->AddLine(ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d),
-                ColAlpha(th.accentPrimary, alpha), thick);
-    dl->AddLine(ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d),
-                ColAlpha(th.accentSecondary, alpha), thick);
-    DrawStarSparkle(dl, center, radius * 0.30f, Palette::Starlight, 0.95f * alpha);
+    // Sleek geometric Aetherix prism "A" monogram
+    const float thick = std::max(1.8f, radius * 0.19f);
+    ImVec2 apex(center.x, center.y - radius * 0.50f);
+    ImVec2 botL(center.x - radius * 0.44f, center.y + radius * 0.42f);
+    ImVec2 botR(center.x + radius * 0.44f, center.y + radius * 0.42f);
+    ImVec2 barL(center.x - radius * 0.24f, center.y + radius * 0.10f);
+    ImVec2 barR(center.x + radius * 0.24f, center.y + radius * 0.10f);
+    dl->AddLine(botL, apex, ColAlpha(th.accentPrimary, alpha), thick);
+    dl->AddLine(apex, botR, ColAlpha(th.accentSecondary, alpha), thick);
+    dl->AddLine(barL, barR, ColAlpha(Palette::Starlight, 0.94f * alpha), std::max(1.4f, thick * 0.72f));
+    DrawStarSparkle(dl, apex, radius * 0.24f, Palette::Starlight, 0.95f * alpha);
 
     float moonA = time * 1.40f;
     float mx = std::cos(moonA) * rx;
     float my = std::sin(moonA) * ry;
     ImVec2 moonPos(center.x + mx * ct - my * st, center.y + mx * st + my * ct);
     dl->AddCircleFilled(moonPos, std::max(1.6f, radius * 0.13f), ColAlpha(Palette::Starlight, 0.92f * alpha), 10);
+}
+
+inline void DrawAetherixLogo(ImDrawList* dl, ImVec2 center, float radius, float time, float alpha = 1.0f) {
+    DrawViceBoxLogo(dl, center, radius, time, alpha);
 }
 
 // ==================== SPINNING DUAL-ORBIT COSMIC LOADER ====================

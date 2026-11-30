@@ -167,13 +167,39 @@ struct RealGta6OverlayConfig {
     bool pcPortShowcaseMode = false;
 
     // -------------------------------------------------------------------------
-    // 2. In-Window RAGE 9 Dev Log Console & Telemetry Overlay (NEVER fullscreen!)
+    // 1B. Real GTA 6 In-Window Containment Mode (ALWAYS INSIDE Aetherix!)
+    //     0 = Stealth WGC GPU Compositor (Zero separate window + FrameGen + ReShade + Dev HUD)
+    //     1 = Direct Win32 Child Embed (True SetParent WS_CHILD inside Aetherix)
     // -------------------------------------------------------------------------
-    bool  inWindowDevOverlay = false;
-    int   devOverlayStyle    = 0;     // 0=Full Black Dev Console + Telemetry, 1=Black Console Only, 2=Compact Telemetry + Mini Log
-    float devOverlayOpacity  = 0.88f;
-    float devConsoleSpeed    = 26.0f; // Lines per second of live RAGE 9 engine console output (8..60)
-    bool  devConsoleBg       = true;  // Jet-black translucent console backdrop in background of dev logs
+    int realGta6EmbedMode = 0;
+
+    // -------------------------------------------------------------------------
+    // 2. Customizable Rockstar GTA 6 / RAGE 9 Developer Overlay Studio [F10]
+    //    Jet-Black RAGE 9 Live Console Logging stays ON by default unless
+    //    explicitly closed via customization!
+    // -------------------------------------------------------------------------
+    bool  inWindowDevOverlay    = false;
+    int   devOverlayStyle       = 0;     // Legacy fallback index (kept for .ini compat)
+    int   devPreset             = 0;     // 0=Full DevKit, 1=Americas_1, 2=Console Only, 3=RAG Profiler, 4=Minimal FPS, 5=Custom
+    bool  devShowConsoleLog     = true;  // DEFAULT ON: Preserved jet-black RAGE 9 live scrolling console!
+    bool  devShowBuildStamp     = true;  // Rockstar game_win64_bankrelease.exe + CL# + Americas_1 + Blocked Popups
+    bool  devShowPerfStrip      = true;  // Real FPS, frametime sparkline, GPU/VRAM/CPU/RAM, FrameGen/ReShade
+    bool  devShowAiDebug        = true;  // Authentic Rockstar GTA 6 "AI DEBUG" subsystem inspector
+    bool  devShowWorldEvents    = true;  // Authentic Rockstar World Event Rule Evaluator (Passing / NotPassing)
+    bool  devShowCoordsWanted   = true;  // Leonida XYZ coords, district & Wanted/Law Enforcement recognition debug
+    bool  devShowRagePools      = false; // RAGE 9 memory pools (CPed, CVehicle, RPF9, TTPF, scrThread, AWC)
+    bool  devShowRagInput       = false; // Rockstar RAG bank overrides (-rag) + live DualSense stick/trigger telemetry
+    bool  devPreviewOnDashboard = false; // Live preview directly over the Aetherix dashboard while customizing
+    int   devConsoleDock        = 0;     // 0=Bottom-Left, 1=Top-Left, 2=Bottom-Right, 3=Top-Right, 4=Bottom-Full
+    int   devConsoleLines       = 12;    // 4..24 visible lines in the jet-black console
+    int   devConsoleFilter      = 0;     // 0=ALL, 1=RAGE/DX12, 2=AI/BTREE, 3=STREAM/WORLD, 4=WARN/ASSERT
+    bool  devConsolePaused      = false;
+    int   devAccentPalette      = 0;     // 0=Rockstar Cyan, 1=RAGE Green, 2=BankRelease Amber, 3=Leonida Pink, 4=SaaS Theme
+    int   devBuildFlavor        = 0;     // 0=game_win64_bankrelease.exe, 1=game_win64_debug.exe, 2=game_win64_beta.exe, 3=GTA6_Win64_DX12.exe
+    float devHudScale           = 1.00f; // 0.80 .. 1.35
+    float devOverlayOpacity     = 0.92f;
+    float devConsoleSpeed       = 24.0f; // Lines per second of live RAGE 9 engine console output (4..60)
+    bool  devConsoleBg          = true;  // Pure jet-black console backdrop behind live RAGE 9 logs
 
     // -------------------------------------------------------------------------
     // 3. Fake FPS Limiter (works cleanly on Real GTA 6 too without dropping packets!)
@@ -282,6 +308,78 @@ struct RealGta6OverlayConfig {
         bindings[static_cast<int>(PadAction::Touchpad)] = 'M';
     }
 
+    void ApplyDevOverlayPreset(int preset) {
+        devPreset = std::clamp(preset, 0, 5);
+        if (preset == 0) { // Rockstar Full DevKit (Default — Console ON!)
+            devShowConsoleLog   = true;
+            devShowBuildStamp   = true;
+            devShowPerfStrip    = true;
+            devShowAiDebug      = true;
+            devShowWorldEvents  = true;
+            devShowCoordsWanted = true;
+            devShowRagePools    = false;
+            devShowRagInput     = false;
+            devConsoleDock      = 0;
+            devConsoleLines     = 12;
+            devConsoleBg        = true;
+            devOverlayOpacity   = 0.92f;
+            devBuildFlavor      = 0;
+        } else if (preset == 1) { // Americas_1 Authentic 2022 Dev Build
+            devShowConsoleLog   = true;
+            devShowBuildStamp   = true;
+            devShowPerfStrip    = false;
+            devShowAiDebug      = false;
+            devShowWorldEvents  = true;
+            devShowCoordsWanted = true;
+            devShowRagePools    = false;
+            devShowRagInput     = false;
+            devConsoleDock      = 0;
+            devConsoleLines     = 10;
+            devConsoleBg        = true;
+            devOverlayOpacity   = 0.90f;
+            devBuildFlavor      = 0;
+            devAccentPalette    = 2; // BankRelease Amber
+        } else if (preset == 2) { // Classic Jet-Black RAGE 9 Console + Perf
+            devShowConsoleLog   = true;
+            devShowBuildStamp   = true;
+            devShowPerfStrip    = true;
+            devShowAiDebug      = false;
+            devShowWorldEvents  = false;
+            devShowCoordsWanted = false;
+            devShowRagePools    = false;
+            devShowRagInput     = false;
+            devConsoleDock      = 4; // Bottom-Full
+            devConsoleLines     = 16;
+            devConsoleBg        = true;
+            devOverlayOpacity   = 0.95f;
+            devAccentPalette    = 1; // RAGE Green
+        } else if (preset == 3) { // Rockstar RAG Engine Profiler
+            devShowConsoleLog   = true;
+            devShowBuildStamp   = true;
+            devShowPerfStrip    = true;
+            devShowAiDebug      = true;
+            devShowWorldEvents  = false;
+            devShowCoordsWanted = false;
+            devShowRagePools    = true;
+            devShowRagInput     = true;
+            devConsoleDock      = 0;
+            devConsoleLines     = 10;
+            devConsoleBg        = true;
+            devOverlayOpacity   = 0.92f;
+            devAccentPalette    = 0; // Rockstar Cyan
+        } else if (preset == 4) { // Minimal FPS Strip (Console Closed)
+            devShowConsoleLog   = false;
+            devShowBuildStamp   = false;
+            devShowPerfStrip    = true;
+            devShowAiDebug      = false;
+            devShowWorldEvents  = false;
+            devShowCoordsWanted = false;
+            devShowRagePools    = false;
+            devShowRagInput     = false;
+            devOverlayOpacity   = 0.84f;
+        }
+    }
+
     void ApplyReshadePreset(int preset) {
         if (preset == 0) { // Clean Stock
             reshadeEnabled = false;
@@ -346,8 +444,26 @@ struct RealGta6OverlayConfig {
         f << "[RealGTA6Overlay]\n";
         f << "ui_theme=" << uiTheme << "\n";
         f << "pc_port_showcase=" << (pcPortShowcaseMode ? 1 : 0) << "\n";
+        f << "real_gta6_embed_mode=" << realGta6EmbedMode << "\n";
         f << "dev_overlay=" << (inWindowDevOverlay ? 1 : 0) << "\n";
         f << "dev_overlay_style=" << devOverlayStyle << "\n";
+        f << "dev_preset=" << devPreset << "\n";
+        f << "dev_show_console=" << (devShowConsoleLog ? 1 : 0) << "\n";
+        f << "dev_show_build_stamp=" << (devShowBuildStamp ? 1 : 0) << "\n";
+        f << "dev_show_perf=" << (devShowPerfStrip ? 1 : 0) << "\n";
+        f << "dev_show_ai_debug=" << (devShowAiDebug ? 1 : 0) << "\n";
+        f << "dev_show_world_events=" << (devShowWorldEvents ? 1 : 0) << "\n";
+        f << "dev_show_coords_wanted=" << (devShowCoordsWanted ? 1 : 0) << "\n";
+        f << "dev_show_rage_pools=" << (devShowRagePools ? 1 : 0) << "\n";
+        f << "dev_show_rag_input=" << (devShowRagInput ? 1 : 0) << "\n";
+        f << "dev_preview_dash=" << (devPreviewOnDashboard ? 1 : 0) << "\n";
+        f << "dev_console_dock=" << devConsoleDock << "\n";
+        f << "dev_console_lines=" << devConsoleLines << "\n";
+        f << "dev_console_filter=" << devConsoleFilter << "\n";
+        f << "dev_console_paused=" << (devConsolePaused ? 1 : 0) << "\n";
+        f << "dev_accent_palette=" << devAccentPalette << "\n";
+        f << "dev_build_flavor=" << devBuildFlavor << "\n";
+        f << "dev_hud_scale=" << devHudScale << "\n";
         f << "dev_overlay_opacity=" << devOverlayOpacity << "\n";
         f << "dev_console_speed=" << devConsoleSpeed << "\n";
         f << "dev_console_bg=" << (devConsoleBg ? 1 : 0) << "\n";
@@ -419,10 +535,28 @@ struct RealGta6OverlayConfig {
 
             if (k == "ui_theme") uiTheme = std::clamp(toInt(0), 0, 4);
             else if (k == "pc_port_showcase") pcPortShowcaseMode = toBool();
+            else if (k == "real_gta6_embed_mode") realGta6EmbedMode = std::clamp(toInt(0), 0, 1);
             else if (k == "dev_overlay") inWindowDevOverlay = toBool();
             else if (k == "dev_overlay_style") devOverlayStyle = std::clamp(toInt(0), 0, 2);
-            else if (k == "dev_overlay_opacity") devOverlayOpacity = std::clamp(toFlt(0.88f), 0.35f, 1.0f);
-            else if (k == "dev_console_speed") devConsoleSpeed = std::clamp(toFlt(26.0f), 6.0f, 60.0f);
+            else if (k == "dev_preset") devPreset = std::clamp(toInt(0), 0, 5);
+            else if (k == "dev_show_console") devShowConsoleLog = toBool();
+            else if (k == "dev_show_build_stamp") devShowBuildStamp = toBool();
+            else if (k == "dev_show_perf") devShowPerfStrip = toBool();
+            else if (k == "dev_show_ai_debug") devShowAiDebug = toBool();
+            else if (k == "dev_show_world_events") devShowWorldEvents = toBool();
+            else if (k == "dev_show_coords_wanted") devShowCoordsWanted = toBool();
+            else if (k == "dev_show_rage_pools") devShowRagePools = toBool();
+            else if (k == "dev_show_rag_input") devShowRagInput = toBool();
+            else if (k == "dev_preview_dash") devPreviewOnDashboard = toBool();
+            else if (k == "dev_console_dock") devConsoleDock = std::clamp(toInt(0), 0, 4);
+            else if (k == "dev_console_lines") devConsoleLines = std::clamp(toInt(12), 4, 24);
+            else if (k == "dev_console_filter") devConsoleFilter = std::clamp(toInt(0), 0, 4);
+            else if (k == "dev_console_paused") devConsolePaused = toBool();
+            else if (k == "dev_accent_palette") devAccentPalette = std::clamp(toInt(0), 0, 4);
+            else if (k == "dev_build_flavor") devBuildFlavor = std::clamp(toInt(0), 0, 3);
+            else if (k == "dev_hud_scale") devHudScale = std::clamp(toFlt(1.0f), 0.80f, 1.35f);
+            else if (k == "dev_overlay_opacity") devOverlayOpacity = std::clamp(toFlt(0.92f), 0.35f, 1.0f);
+            else if (k == "dev_console_speed") devConsoleSpeed = std::clamp(toFlt(24.0f), 4.0f, 60.0f);
             else if (k == "dev_console_bg") devConsoleBg = toBool();
             else if (k == "fake_fps_enabled") fakeFpsEnabled = toBool();
             else if (k == "fake_fps_target") fakeFpsTarget = std::clamp(toInt(30), 1, 60);

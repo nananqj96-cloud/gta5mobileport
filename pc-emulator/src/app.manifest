@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="ViceBoxX.Emulator" type="win32"/>
-  <description>VICEBOX X — GTA VI Xbox Emulator [Cyberleeks Build]</description>
+  <assemblyIdentity version="6.0.0.0" processorArchitecture="amd64" name="Aetherix.Studio" type="win32"/>
+  <description>Aetherix — Next-Gen SaaS Console Studio &amp; GTA VI Runtime</description>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ViceOS Neo — ViceBox X Custom Console Emulator</title>
+<title>ViceOS Neo — Aetherix Custom Console Emulator</title>
 <style>
   :root {
     --accent: #00e5ff;
@@ -396,7 +396,7 @@
 <div id="vice-boot">
   <div class="boot-orb">V</div>
   <div class="boot-title">VICEOS NEO</div>
-  <div class="boot-sub">ViceBox X Custom Console OS · Controller &amp; PC Hypervisor</div>
+  <div class="boot-sub">Aetherix Custom Console OS · Controller &amp; PC Hypervisor</div>
   <div class="boot-bar-wrap"><div class="boot-bar-fill" id="bootBar"></div></div>
   <div class="boot-hint">Press A / ✕ / Enter / Click to skip</div>
 </div>
@@ -488,7 +488,7 @@
 
   <footer class="prompt-bar">
     <div class="prompts" id="promptList"></div>
-    <div style="font-family:Consolas,monospace;font-size:11.5px;color:#7dd3fc;">ViceOS Neo · ViceBox X v2.4</div>
+    <div style="font-family:Consolas,monospace;font-size:11.5px;color:#7dd3fc;">ViceOS Neo · Aetherix v2.4</div>
   </footer>
 </div>
 
@@ -744,7 +744,7 @@
   async function launchGta6(alsoOpenGta5) {
     const hasCustom = st.isFoxxyDev && st.devGta6Enabled && !!st.devGta6ExePath;
     if (hasCustom && st.devFitAnyExe) {
-      showToast('Starting GTA VI Intro & Embedding .EXE inside ViceBox X...', '#F04A98');
+      showToast('Starting GTA VI Intro & Embedding .EXE inside Aetherix...', '#F04A98');
       setTimeout(() => { window.location.href = '/gta6/boot?mode=fitanyexe&vbx_from=viceos'; }, 280);
       return;
     }
@@ -804,7 +804,7 @@
     if (!isMounted(game.id)) {
       sfx('back');
       openModal(game.name + ' — Not Mounted',
-        `<p><b>${esc(game.name)}</b> is not currently mounted in ViceBox X.</p>` +
+        `<p><b>${esc(game.name)}</b> is not currently mounted in Aetherix.</p>` +
         `<p>Active partition: <b>${st.emulatedGame.toUpperCase()}</b>. Mount <b>GTA V</b>, <b>GTA VI</b>, or enable <b>ALL Mode (GTA V + GTA VI · Might Be Buggy)</b> to play.</p>`,
         [{ label: 'OK', primary: true, fn: closeModal }]
       );
@@ -1071,7 +1071,7 @@
         <h2>Profile &amp; Audio</h2>
         <div class="sub">Personalize your Gamertag, Avatar, UI SFX, and Clock format.</div>
         <div class="s-row">
-          <div><div class="lbl">Gamertag / Profile Name</div><div class="desc">Synced with ViceBox X, PS5, and Xbox UIs</div></div>
+          <div><div class="lbl">Gamertag / Profile Name</div><div class="desc">Synced with Aetherix, PS5, and Xbox UIs</div></div>
           <div style="display:flex;gap:8px;">
             <input class="s-input" id="setNameInp" value="${esc(st.profileName)}" maxlength="32">
             <button class="v-btn" id="btnSaveName" style="padding:8px 14px;font-size:13px;">Save</button>

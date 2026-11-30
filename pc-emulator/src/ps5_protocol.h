@@ -671,7 +671,7 @@ inline bool RegisterPs5Host(const std::string& ip,
             outError = "PS5 did not answer the Link Device search (UDP 9295). Check that: "
                        "(1) the 8-digit PIN screen is currently open on your PS5, "
                        "(2) Enable Remote Play is ON, (3) PC and PS5 are on the same Wi-Fi/router, "
-                       "and (4) Windows Firewall allows ViceBox X.";
+                       "and (4) Windows Firewall allows Aetherix.";
         }
         return false;
     }

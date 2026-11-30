@@ -132,7 +132,7 @@
   <div id="bootPanel">
     <div class="vbx-logo">VICEBOX X · FITANYEXE EMBED ENGINE</div>
     <div class="vbx-title" id="bootTitle">Grand Theft Auto VI</div>
-    <div class="vbx-sub" id="bootStatus">Starting selected executable inside ViceBox X viewport...</div>
+    <div class="vbx-sub" id="bootStatus">Starting selected executable inside Aetherix viewport...</div>
     <div class="vbx-bar-wrap" id="bootBarWrap"><div class="vbx-bar"></div></div>
     <div class="vbx-err" id="bootErr"></div>
     <div class="vbx-actions" id="bootActions">
@@ -168,7 +168,7 @@
   function showError(msg) {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     bootBarWrap.style.display = 'none';
-    bootStatus.textContent = 'Could not embed the selected executable inside ViceBox X.';
+    bootStatus.textContent = 'Could not embed the selected executable inside Aetherix.';
     bootErr.textContent = msg || 'Unknown launch error.';
     bootErr.style.display = 'block';
     bootActions.style.display = 'flex';
@@ -187,7 +187,7 @@
         if (st.state === 'launching') {
           bootStatus.textContent = 'Capturing ' + (st.exeName || 'executable') + ' window & stripping native chrome into emulator viewport...';
         } else if (st.state === 'embedded') {
-          bootStatus.textContent = (st.exeName || 'Executable') + ' embedded inside ViceBox X viewport.';
+          bootStatus.textContent = (st.exeName || 'Executable') + ' embedded inside Aetherix viewport.';
           clearInterval(pollTimer);
           pollTimer = null;
         } else if (st.state === 'error') {
@@ -209,7 +209,7 @@
     bootErr.style.display = 'none';
     bootActions.style.display = 'none';
     bootBarWrap.style.display = 'block';
-    bootStatus.textContent = 'Launching selected .exe directly inside ViceBox X viewport...';
+    bootStatus.textContent = 'Launching selected .exe directly inside Aetherix viewport...';
     bootPanel.classList.add('show');
 
     try {
@@ -229,7 +229,7 @@
       }
       pollFitStatus();
     } catch (err) {
-      showError('Connection error while contacting ViceBox X host: ' + (err && err.message ? err.message : err));
+      showError('Connection error while contacting Aetherix host: ' + (err && err.message ? err.message : err));
     }
   }
 

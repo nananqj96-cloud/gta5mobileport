@@ -1,4 +1,4 @@
-name: Build ViceBox X PC Emulator (.exe)
+name: Build Aetherix Studio (.exe)
 
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
           $src = Get-Content -Raw "pc-emulator\src\gpu_stream_compositor.h"
           $m = [regex]::Match($src, 'R"HLSL\(([\s\S]*?)\)HLSL"')
           if (-not $m.Success) { throw "Could not extract embedded HLSL block!" }
-          $hlslPath = "$env:TEMP\vicebox_fg_reshade.hlsl"
+          $hlslPath = "$env:TEMP\aetherix_fg_reshade.hlsl"
           Set-Content -Path $hlslPath -Value $m.Groups[1].Value -Encoding ASCII
           $targets = @(
             @("VSMain",        "vs_5_0"),
@@ -81,7 +81,7 @@ jobs:
           }
           Write-Host "[FXC] ALL 6 HLSL shaders compiled cleanly for D3D11 Shader Model 5.0!"
 
-      - name: Build Standalone ViceBox-GTA6-Emulator.exe
+      - name: Build Standalone Aetherix.exe
         shell: pwsh
         run: |
           $output = cmd /c "pc-emulator\build-windows.bat 2>&1"
@@ -97,15 +97,15 @@ jobs:
       - name: Verify PE Headers & Zero Non-System DLL Dependencies
         shell: cmd
         run: |
-          dir releases\ViceBox-GTA6-Emulator.exe
-          dumpbin /headers releases\ViceBox-GTA6-Emulator.exe | findstr /I "machine subsystem"
-          dumpbin /dependents releases\ViceBox-GTA6-Emulator.exe
+          dir releases\Aetherix.exe
+          dumpbin /headers releases\Aetherix.exe | findstr /I "machine subsystem"
+          dumpbin /dependents releases\Aetherix.exe
 
       - name: Upload Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ViceBox-GTA6-Emulator-EXE
-          path: releases/ViceBox-GTA6-Emulator.exe
+          name: Aetherix-EXE
+          path: releases/Aetherix.exe
 
       - name: Commit Built Standalone EXE to Current Branch
         shell: bash
@@ -113,9 +113,9 @@ jobs:
           git checkout -- pc-emulator/assets/video/gta6_intro.mp4 || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f releases/ViceBox-GTA6-Emulator.exe
+          git add -f releases/Aetherix.exe
           if ! git diff --cached --quiet; then
-            git commit -m "Build standalone ViceBox-GTA6-Emulator.exe v5.0 SAAS (Full SaaS UI Rewrite + 5 Live Pro Themes + Updates Hub) [skip ci]"
+            git commit -m "Build standalone Aetherix.exe v6.0 (In-Window Real GTA 6 Lock + Rockstar Dev Overlay Studio) [skip ci]"
             git pull --rebase origin "${{ github.ref_name }}"
             git push origin HEAD:"${{ github.ref_name }}"
           fi

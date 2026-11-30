@@ -1,5 +1,5 @@
 /**
- * ViceBox X PC Gameplay Enhancement Layer (Injected into GTA V Runtime)
+ * Aetherix PC Gameplay Enhancement Layer (Injected into GTA V Runtime)
  * Features:
  * 1. Real Live Hardware Debug Overlay (Real Windows CPU %, Real Windows GPU %, Real VRAM/RAM, Real Game FPS)
  * 2. Full Mobile-Parity GTA V Cheat Menu (Vehicles, Weapons, Player/Fly, Visuals/Perf, Dev Console)

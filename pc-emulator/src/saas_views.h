@@ -154,17 +154,26 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
                              const std::function<void(int)>& onNavigateTab,
                              ImFont* titleFont, ImFont* subtitleFont, ImFont* boldFont, ImFont* monoFont,
                              float alpha) {
+    static const UpdateItemEntry kV60Items[] = {
+        { "Fixes", "FIX", "Real GTA 6 Strictly Locked INSIDE Aetherix (Zero Separate Window)",
+          "Added microsecond Win32 SetWinEventHook interception, Taskbar/Alt-Tab eviction (SW_HIDE -> WS_EX_TOOLWINDOW + SWP_FRAMECHANGED), click-through stealth WGC cloaking, AttachThreadInput focus lock, sibling suppression, and automatic Direct Win32 SetParent fallback.", 4 },
+        { "UI & Themes", "NEW", "Full Rebrand to Aetherix v6.0",
+          "Rebranded across the SaaS workspace, prism-orbital 'A' monogram, PE metadata, built-in web shells, and Documents\\Aetherix Recordings — while seamlessly auto-preserving existing DPAPI PS5 vaults & chiaki-ng installs.", 1 },
+        { "Engine & GPU", "NEW", "Customizable Rockstar GTA 6 / RAGE 9 Developer Overlay Studio [F10 / U]",
+          "Modeled on authentic Americas_1 / BankRelease / RAG developer builds: 8 modular widgets (Build Watermark + Blocked Popups, Frametime Graph, AI DEBUG Inspector, World Event Rule Evaluator, Leonida Coords & Wanted Debug, RAGE 9 Pools, RAG Bank Input, and preserved default-ON Jet-Black RAGE 9 Console), 5 presets, dock corners, channel filters, accent themes, scale, and live Dashboard Preview.", 3 }
+    };
+
     static const UpdateItemEntry kV50Items[] = {
         { "UI & Themes", "NEW", "Full SaaS Workspace Architecture",
-          "Rebuilt the entire ViceBox X interface with a persistent 236px SaaS navigation rail, breadcrumb utility header, split-screen login portal, and Overview command dashboard.", 1 },
+          "Rebuilt the entire interface with a persistent 236px SaaS navigation rail, breadcrumb utility header, split-screen login portal, and Overview command dashboard.", 1 },
         { "UI & Themes", "NEW", "Theme Studio — 5 Live-Switchable Pro SaaS Themes",
           "Switch instantly between Nebula Obsidian (signature default), Vercel Carbon, Vice Horizon, Emerald Matrix, and Solar Eclipse from Settings or the sidebar footer. Auto-persisted across launches.", 1 },
         { "UI & Themes", "NEW", "Dedicated Updates & Changelog Hub",
-          "Track every ViceBox X build, engine milestone, and release note inside this filterable product changelog timeline.", 1 },
+          "Track every Aetherix build, engine milestone, and release note inside this filterable product changelog timeline.", 1 },
         { "UI & Themes", "IMPROVED", "Upgraded System Logs with Search & Category Filters",
           "Filter hypervisor diagnostics by subsystem (AUTH, REALGTA6, KBM, HTTP, DEV) or live keyword search with 1-click Copy & Clear.", 1 },
-        { "Engine & GPU", "ENGINE", "100% Backend Parity Guarantee (UI-Only Rewrite)",
-          "Every proven engine system from v4.0/v3.5/v3.4 — 500 Hz mouse translator, ViGEmBus DS4, D3D11 WGC compositor, 30->60 Frame Gen, ReShade FX, MP4 recorder, and PS5 DPAPI vault — remains untouched.", 3 }
+        { "Engine & GPU", "ENGINE", "100% Backend Parity Guarantee",
+          "Every proven engine system — 500 Hz mouse translator, ViGEmBus DS4, D3D11 WGC compositor, 30->60 Frame Gen, ReShade FX, MP4 recorder, and PS5 DPAPI vault — runs natively.", 3 }
     };
 
     static const UpdateItemEntry kV40Items[] = {
@@ -180,7 +189,7 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
 
     static const UpdateItemEntry kV35Items[] = {
         { "Engine & GPU", "NEW", "In-Window Jet-Black RAGE 9 Dev Log Console [F10]",
-          "Press F10 anytime to toggle the authentic jet-black RAGE 9 scrolling debug console with live GPU/CPU/VRAM/frametime telemetry strictly inside ViceBox X.", 3 },
+          "Press F10 anytime to toggle the authentic jet-black RAGE 9 scrolling debug console with live GPU/CPU/VRAM/frametime telemetry strictly inside Aetherix.", 3 },
         { "Fixes", "FIX", "Zero-Flicker WGC Capture & Window Layering",
           "Pinned chiaki-ng cleanly in compositor capture mode with zero taskbar clutter and reliable automatic window re-binding.", 4 }
     };
@@ -202,8 +211,11 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
     };
 
     static const ReleaseRecord kReleases[] = {
-        { "v5.0.0", "SaaS Edition & Theme Studio", "Nov 2026", "LATEST",
-          "Complete SaaS-product UI overhaul with a persistent sidebar workspace, Overview dashboard, 5 live-switchable pro themes, and this dedicated Updates center — preserving 100% of v4.0 backend logic.",
+        { "v6.0.0", "Aetherix Rebrand, In-Window Lock & Rockstar Dev Studio", "Nov 2026", "LATEST",
+          "Full rebrand to Aetherix, bulletproof in-window Real GTA 6 containment (zero separate window ever!), and a fully customizable 8-module Rockstar GTA 6 / RAGE 9 Developer Overlay Studio preserving default-ON jet-black console logging.",
+          kV60Items, 3 },
+        { "v5.0.0", "SaaS Edition & Theme Studio", "Nov 2026", "MAJOR",
+          "Complete SaaS-product UI overhaul with a persistent sidebar workspace, Overview dashboard, 5 live-switchable pro themes, and this dedicated Updates center.",
           kV50Items, 5 },
         { "v4.0.0", "Cosmic Edition & Minecraft Mouse", "Nov 2026", "MAJOR",
           "True 500 Hz Minecraft-smooth 360-degree analog mouse look, live sensitivity hotkeys, 1-click ViGEmBus driver setup, and animated cosmic starfield backdrop.",
@@ -231,10 +243,10 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
     dl->AddText(ImVec2(x, topY), ColAlpha(th.textPrimary, alpha), "Product Updates");
     ImGui::PopFont();
     dl->AddText(nullptr, 14.0f, ImVec2(x, topY + 33.0f), ColAlpha(th.textSecondary, alpha),
-                "Verified release history, engine milestones, and UI enhancements for ViceBox X.");
+                "Verified release history, engine milestones, and UI enhancements for Aetherix.");
 
     // Top-right current build badge
-    DrawStatusPill(dl, ImVec2(x + w - 210.0f, topY + 6.0f), "v5.0.0 SAAS · UP TO DATE", th.success, alpha, true);
+    DrawStatusPill(dl, ImVec2(x + w - 216.0f, topY + 6.0f), "v6.0.0 AETHERIX · UP TO DATE", th.success, alpha, true);
 
     // Hero Build Status Card
     const float bannerY = topY + 62.0f;
@@ -244,12 +256,12 @@ inline void RenderUpdatesTab(float areaX, float areaY, float areaW, float areaH,
 
     ImGui::PushFont(boldFont);
     dl->AddText(ImVec2(b0.x + 18.0f, b0.y + 14.0f), ColAlpha(th.textPrimary, alpha),
-                "ViceBox X v5.0.0 — Full SaaS UI Rewrite");
+                "Aetherix v6.0.0 — In-Window Lock & Rockstar Dev Overlay Studio");
     ImGui::PopFont();
     ImGui::PushFont(monoFont);
     char metaLine[192];
     std::snprintf(metaLine, sizeof(metaLine),
-                  "BUILD: x64 Static /MT  |  D3D11 SM5.0  |  ACTIVE THEME: %s  |  BACKEND: v4.0 PARITY VERIFIED",
+                  "BUILD: x64 Static /MT  |  D3D11 SM5.0  |  ACTIVE THEME: %s  |  CONTAINMENT: STEALTH WGC + CHILD",
                   th.name);
     dl->AddText(ImVec2(b0.x + 18.0f, b0.y + 41.0f), ColAlpha(th.accentSecondary, 0.94f * alpha), metaLine);
     ImGui::PopFont();

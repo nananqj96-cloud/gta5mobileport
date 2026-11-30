@@ -136,7 +136,7 @@ public:
     static std::wstring GetChiakiInstallBaseW() {
         wchar_t localApp[MAX_PATH] = {};
         if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) && localApp[0]) {
-            std::wstring base = std::wstring(localApp) + L"\\ViceBoxX";
+            std::wstring base = std::wstring(localApp) + L"\\Aetherix";
             CreateDirectoryW(base.c_str(), nullptr);
             base += L"\\chiaki-ng";
             CreateDirectoryW(base.c_str(), nullptr);
@@ -175,6 +175,19 @@ public:
         };
         for (const auto& c : appCandidates) {
             if (exists(c)) return c;
+        }
+
+        // Backwards-compatible fallback: reuse already-downloaded chiaki-ng from previous installs!
+        wchar_t localApp[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) && localApp[0]) {
+            std::wstring legVer = std::wstring(localApp) + L"\\ViceBoxX\\chiaki-ng\\v1.10.1";
+            const std::wstring legCandidates[] = {
+                legVer + L"\\chiaki-ng-Win\\chiaki.exe",
+                legVer + L"\\chiaki.exe"
+            };
+            for (const auto& c : legCandidates) {
+                if (exists(c)) return c;
+            }
         }
         return L"";
     }
@@ -347,7 +360,7 @@ public:
                         outError = "Downloaded chiaki-ng archive was incomplete. Check your internet connection and retry.";
                     }
                 } else {
-                    outError = "Could not create temp zip file in %LOCALAPPDATA%\\ViceBoxX\\chiaki-ng.";
+                    outError = "Could not create temp zip file in %LOCALAPPDATA%\\Aetherix\\chiaki-ng.";
                 }
             } else {
                 outError = "GitHub Releases returned HTTP " + std::to_string(statusCode) + " while downloading chiaki-ng.";
@@ -407,7 +420,7 @@ public:
 
         outExePath = FindChiakiExePathW();
         if (!extracted || outExePath.empty()) {
-            outError = "Failed extracting chiaki-ng v1.10.1 portable archive to %LOCALAPPDATA%\\ViceBoxX\\chiaki-ng.";
+            outError = "Failed extracting chiaki-ng v1.10.1 portable archive to %LOCALAPPDATA%\\Aetherix\\chiaki-ng.";
             return false;
         }
 
@@ -661,7 +674,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         status_.phase = RealGta6Phase::Error;
         status_.phaseKey = "error";
-        status_.message = "Could not connect PS5 Remote Play inside ViceBox X.";
+        status_.message = "Could not connect PS5 Remote Play inside Aetherix.";
         status_.error = diagErr;
         status_.progress = 0.0f;
         status_.stats.active = false;
@@ -1083,26 +1096,28 @@ private:
 
         std::string launchErr;
         // suppressDevTools = true so Dev Overlay / Fake FPS Limiter NEVER touch or suspend chiaki.exe!
+        // Pass &viewportRect so Windows pre-positions chiaki.exe right inside Aetherix's viewport bounds!
         if (!devCtrl_->LaunchExeWithArgs(
                 chiakiExeUtf8, cliArgs, launchErr, /*forEmbed=*/true,
                 [this](const std::string& line) { ParseChiakiLogLine(line); },
-                /*suppressDevTools=*/true)) {
+                /*suppressDevTools=*/true,
+                &viewportRect)) {
             Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
             sessionActive_.store(false);
             SetPhase(RealGta6Phase::Error, "error", "Failed to start chiaki-ng.", 0.0f, launchErr);
             return;
         }
 
-        if (onLog_) onLog_("[REALGTA6] Spawned official chiaki.exe v1.10.1 (--opengl, Qt6 @ByteArray profile, dev-tools suppressed).");
+        if (onLog_) onLog_("[REALGTA6] Spawned official chiaki.exe v1.10.1 (--opengl, aligned inside Aetherix viewport).");
 
-        // Tell main Win32 UI thread to dock chiaki.exe directly INSIDE the ViceBox X window!
+        // Tell main Win32 UI thread to dock chiaki.exe strictly INSIDE the Aetherix window!
         pendingAttach_.store(true);
 
-        // STEP 4: Wait until EmbeddedExeHost docks chiaki.exe into ViceBox X, then scrub registry!
+        // STEP 4: Wait until EmbeddedExeHost docks chiaki.exe into Aetherix, then scrub registry!
         // IMPORTANT: Do NOT scrub HKCU\Software\Chiaki\Chiaki-vicebox_gta6\registered_hosts on a blind
         // short timer — cold-start / Defender-scanned chiaki.exe may take >3s before reading QSettings!
         SetPhase(RealGta6Phase::ConnectingStream, "connecting",
-                 "Authenticating & docking live PS5 screen directly inside ViceBox X window...", 0.84f);
+                 "Authenticating & locking live PS5 screen strictly inside Aetherix window...", 0.84f);
 
         ULONGLONG waitStart = GetTickCount64();
         while (!cancelWorker_.load() && (GetTickCount64() - waitStart) < 25000ULL) {
@@ -1148,12 +1163,12 @@ private:
             std::lock_guard<std::mutex> lk(mu_);
             status_.phase = RealGta6Phase::Streaming;
             status_.phaseKey = "streaming";
-            status_.message = "PS5 Live Stream Embedded Inside ViceBox X";
+            status_.message = "PS5 Live Stream Locked Inside Aetherix";
             status_.progress = 1.0f;
             status_.stats.active = true;
             status_.stats.connected = true;
         }
-        if (onLog_) onLog_("[REALGTA6] Live PS5 stream active directly inside ViceBox X window.");
+        if (onLog_) onLog_("[REALGTA6] Live PS5 stream active strictly inside Aetherix window.");
 
         RunLiveStatsLoop(creds, cfg);
     }

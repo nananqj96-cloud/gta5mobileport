@@ -257,11 +257,19 @@ public:
     static std::wstring GetVaultDirW() {
         wchar_t appData[MAX_PATH] = {};
         if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData)) && appData[0]) {
-            std::wstring dir = std::wstring(appData) + L"\\ViceBoxX";
+            std::wstring dir = std::wstring(appData) + L"\\Aetherix";
             CreateDirectoryW(dir.c_str(), nullptr);
             return dir;
         }
         return L".";
+    }
+
+    static std::wstring GetLegacyVaultFilePathW() {
+        wchar_t appData[MAX_PATH] = {};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData)) && appData[0]) {
+            return std::wstring(appData) + L"\\ViceBoxX\\ps5_vault.dpapi";
+        }
+        return L"";
     }
 
     static std::wstring GetVaultFilePathW() {
@@ -270,7 +278,13 @@ public:
 
     static bool HasSavedVault() {
         DWORD attr = GetFileAttributesW(GetVaultFilePathW().c_str());
-        return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+        if ((attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY)) return true;
+        std::wstring leg = GetLegacyVaultFilePathW();
+        if (!leg.empty()) {
+            DWORD lattr = GetFileAttributesW(leg.c_str());
+            return (lattr != INVALID_FILE_ATTRIBUTES) && !(lattr & FILE_ATTRIBUTE_DIRECTORY);
+        }
+        return false;
     }
 
     static bool Save(const Ps5Credentials& creds, std::string& outError) {
@@ -323,7 +337,7 @@ public:
                                    CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile == INVALID_HANDLE_VALUE) {
             LocalFree(outBlob.pbData);
-            outError = "Could not create DPAPI vault file inside %APPDATA%\\ViceBoxX.";
+            outError = "Could not create DPAPI vault file inside %APPDATA%\\Aetherix.";
             return false;
         }
 
@@ -354,6 +368,13 @@ public:
         std::wstring path = GetVaultFilePathW();
         HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) {
+            std::wstring leg = GetLegacyVaultFilePathW();
+            if (!leg.empty()) {
+                hFile = CreateFileW(leg.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            }
+        }
         if (hFile == INVALID_HANDLE_VALUE) {
             return false; // No vault yet
         }
@@ -439,6 +460,9 @@ public:
      */
     static void ForgetAll(Ps5Credentials& inMemCreds) {
         inMemCreds.SecureWipe();
+
+        std::wstring legPath = GetLegacyVaultFilePathW();
+        if (!legPath.empty()) DeleteFileW(legPath.c_str());
 
         std::wstring vaultPath = GetVaultFilePathW();
         HANDLE hFile = CreateFileW(vaultPath.c_str(), GENERIC_WRITE, 0, nullptr,

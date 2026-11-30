@@ -412,7 +412,7 @@ private:
                     controller_->put_IsVisible(FALSE);
                 }
 
-                if (onLog_) onLog_("[VIEWPORT] Embedded Edge WebView2 (WebGPU + PointerLock + Gamepad) ready inside ViceBox X");
+                if (onLog_) onLog_("[VIEWPORT] Embedded Edge WebView2 (WebGPU + PointerLock + Gamepad) ready inside Aetherix");
 
                 if (!pendingUrl_.empty()) {
                     webview_->Navigate(pendingUrl_.c_str());

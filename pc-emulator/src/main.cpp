@@ -321,6 +321,12 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             return HTCLIENT;
         }
 
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) != WA_INACTIVE && g_ExeHost) {
+                g_ExeHost->NotifyParentMoved();
+            }
+            break;
+
         case WM_MOVE:
             if (g_ViewportHost) g_ViewportHost->NotifyParentMoved();
             if (g_ExeHost)      g_ExeHost->NotifyParentMoved();
@@ -628,13 +634,13 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
 
     // Brand Lockup Header (aligned to kHeaderHeight)
     const bool pcPort = overlayCfg.pcPortShowcaseMode;
-    DrawViceBoxLogo(dl, ImVec2(28.0f, 26.0f), 13.0f, time, alpha);
+    DrawAetherixLogo(dl, ImVec2(28.0f, 26.0f), 13.0f, time, alpha);
     ImGui::PushFont(fonts.bold);
     dl->AddText(ImVec2(50.0f, 11.0f), ColAlpha(th.textPrimary, alpha),
-                pcPort ? "GTA VI PC" : "ViceBox X");
+                pcPort ? "GTA VI PC" : "Aetherix");
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
-    dl->AddText(ImVec2(50.0f, 29.0f), ColAlpha(th.accentSecondary, 0.90f * alpha), "v5.0 SAAS");
+    dl->AddText(ImVec2(50.0f, 29.0f), ColAlpha(th.accentSecondary, 0.90f * alpha), "v6.0 STUDIO");
     ImGui::PopFont();
     dl->AddLine(ImVec2(14.0f, static_cast<float>(kHeaderHeight) - 1.0f),
                 ImVec2(kSidebarWidth - 14.0f, static_cast<float>(kHeaderHeight) - 1.0f),
@@ -914,17 +920,17 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
             ImVec2(0, 0), ImVec2(winW, 2.0f),
             ColAlpha(th.accentPrimary, 0.95f), ColAlpha(th.accentSecondary, 0.95f),
             ColAlpha(th.accentTertiary, 0.90f), ColAlpha(th.accentPrimary, 0.95f));
-        DrawViceBoxLogo(dl, ImVec2(26.0f, 26.0f), 12.5f, time, 1.0f);
+        DrawAetherixLogo(dl, ImVec2(26.0f, 26.0f), 12.5f, time, 1.0f);
         ImGui::PushFont(fonts.bold);
         dl->AddText(ImVec2(48.0f, 10.0f), ColAlpha(th.textPrimary, 1.0f),
-                    (isPs5StreamLive && pcPort) ? "Grand Theft Auto VI" : "ViceBox X");
+                    (isPs5StreamLive && pcPort) ? "Grand Theft Auto VI" : "Aetherix");
         ImGui::PopFont();
         ImGui::PushFont(fonts.mono);
         const char* subHdr = isPs5StreamLive
-            ? (pcPort ? "PC PORT · RAGE 9 DX12" : "REAL GTA 6 · LIVE STREAM")
+            ? (pcPort ? "PC PORT · RAGE 9 DX12" : "REAL GTA 6 · LIVE INSIDE AETHERIX")
             : (exeHost.IsVisible()
                    ? "EMBEDDED .EXE VIEWPORT"
-                   : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT" : "SAAS EDITION · v5.0"));
+                   : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT" : "AETHERIX STUDIO · v6.0"));
         dl->AddText(nullptr, 11.5f, ImVec2(48.0f, 29.0f), ColAlpha(th.textMuted, 0.95f), subHdr);
         ImGui::PopFont();
     } else {
@@ -1038,7 +1044,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                 } else if (b.action == 5) {
                     if (mediaRecorder.IsRecording()) {
                         mediaRecorder.StopRecording();
-                        app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", th.success);
+                        app.ShowToast("Saved MP4 recording to Documents\\Aetherix Recordings!", th.success);
                     } else {
                         int rw = gpuCompositor.GetOutputWidth();
                         int rh = gpuCompositor.GetOutputHeight();
@@ -1309,8 +1315,8 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                     viewportHost.Show(ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top);
                 }
             }
-            if (rHov) ImGui::SetTooltip(canResumePs5 ? "Return to your live PS5 screen inside ViceBox X"
-                                                     : (canResumeExe ? "Return to your embedded .exe inside ViceBox X"
+            if (rHov) ImGui::SetTooltip(canResumePs5 ? "Return to your live PS5 screen inside Aetherix"
+                                                     : (canResumeExe ? "Return to your embedded .exe inside Aetherix"
                                                                      : "Return to your live embedded Console / GTA V session"));
         }
     }
@@ -1356,9 +1362,9 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     float lx = cMin.x + 30.0f;
     float ly = cMin.y + 32.0f;
 
-    DrawViceBoxLogo(dl, ImVec2(lx + 22.0f, ly + 22.0f), 20.0f, time, alpha);
+    DrawAetherixLogo(dl, ImVec2(lx + 22.0f, ly + 22.0f), 20.0f, time, alpha);
     ImGui::PushFont(fonts.title);
-    dl->AddText(ImVec2(lx + 54.0f, ly + 3.0f), ColAlpha(th.textPrimary, alpha), "ViceBox X");
+    dl->AddText(ImVec2(lx + 54.0f, ly + 3.0f), ColAlpha(th.textPrimary, alpha), "Aetherix");
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
     dl->AddText(nullptr, 11.5f, ImVec2(lx + 54.0f, ly + 33.0f), ColAlpha(th.accentSecondary, 0.94f * alpha),
@@ -1473,7 +1479,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     ImGui::PopFont();
     y += 34.0f;
     dl->AddText(nullptr, 13.5f, ImVec2(fieldX, y), ColAlpha(th.textSecondary, alpha),
-                "Enter your Gamertag or PSN ID to launch ViceBox X.");
+                "Enter your Gamertag or PSN ID to launch Aetherix.");
     y += 42.0f;
 
     ImGui::PushFont(fonts.bold);
@@ -1530,7 +1536,7 @@ static void RenderLoginScreen(AppState& app, const FontSet& fonts, SoundEngine& 
     ImVec2 btnCenter{};
     ImGui::PushFont(fonts.bold);
     ImVec4 btnDark(th.accentPrimary.x * 0.58f, th.accentPrimary.y * 0.58f, th.accentPrimary.z * 0.65f, 1.0f);
-    bool submit = DrawNeonButton("##btn_signin", "Continue to ViceBox X", ImVec2(fieldW, 44.0f),
+    bool submit = DrawNeonButton("##btn_signin", "Continue to Aetherix", ImVec2(fieldW, 44.0f),
                                  btnDark, th.accentPrimary, app.btnLoginHover, dt, sfx, false, alpha, &btnCenter);
     ImGui::PopFont();
 
@@ -1711,8 +1717,8 @@ static void RenderOverviewTab(AppState& app, const FontSet& fonts, SoundEngine& 
               "Launch GTA V or ViceOS Neo inside the embedded WebGPU viewport",
               GetConsoleTag(app.config.consoleTarget), th.accentSecondary, 2 },
             { "##q_upd", "Product Updates & Changelog",
-              "Explore everything new in ViceBox X v5.0 SaaS & prior engine builds",
-              "v5.0", th.success, 3 },
+              "Explore everything new in Aetherix v6.0 & prior engine builds",
+              "v6.0", th.success, 3 },
             { "##q_cfg", app.isFoxxyDev ? "Foxxy Developer Suite" : "Settings & Theme Studio",
               app.isFoxxyDev ? "fitanyexe .EXE embedder, Dev Overlay & Fake FPS Limiter"
                              : "Switch SaaS themes, RAGE engine presets & PC enhancements",
@@ -2137,7 +2143,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
             if (fitExeActive) {
                 std::string fn = app.config.devGta6ExePath;
                 if (fn.size() > 54) fn = "..." + fn.substr(fn.size() - 51);
-                boxTxt = "fitanyexe Target: " + fn + "\nPlaying GTA VI inside PS5/Xbox/ViceOS plays the embedded intro .mp4 first, then embeds your .exe directly INSIDE ViceBox X.";
+                boxTxt = "fitanyexe Target: " + fn + "\nPlaying GTA VI inside PS5/Xbox/ViceOS plays the embedded intro .mp4 first, then embeds your .exe directly INSIDE Aetherix.";
             } else if (devGta6Ready) {
                 std::string fn = app.config.devGta6ExePath.empty() ? "(No file picked — configure in DEVELOPER tab)" : app.config.devGta6ExePath;
                 if (fn.size() > 54) fn = "..." + fn.substr(fn.size() - 51);
@@ -2145,7 +2151,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
             } else if (app.isFoxxyDev) {
                 boxTxt = "Foxxy Dev Mode Unlocked! Use the REAL GTA 6 tab for direct PS5 Remote Play or DEVELOPER tab for fitanyexe.";
             } else {
-                boxTxt = "Want to play on your own PS5 directly inside ViceBox X? Open the REAL GTA 6 tab in the top bar!\nOr click below for Cyberleeks GTA 6 Updates.";
+                boxTxt = "Want to play on your own PS5 directly inside Aetherix? Open the REAL GTA 6 tab in the sidebar!\nOr click below for Cyberleeks GTA 6 Updates.";
             }
             dl->AddText(nullptr, 14.5f, ImVec2(boxMin.x + 14.0f, boxMin.y + 10.0f),
                         ColAlpha(Palette::TextMid, 0.94f * alpha),
@@ -2173,7 +2179,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         if (click6) {
             if (devGta6Ready) {
                 if (app.config.devGta6ExePath.empty()) {
-                    app.activeTab = 4;
+                    app.activeTab = 6;
                     app.tabSlideAlpha = 0.0f;
                     app.ShowToast("Pick a Windows .exe inside DEVELOPER settings first!", kDevGold);
                     sfx.Play(SfxId::TabSwitch, 0.85f);
@@ -2285,8 +2291,8 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
 // ==================== TAB 1: REAL GTA 6 — DIRECT IN-WINDOW PS5 REMOTE PLAY ====================
 static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
                               ParticleSystem& particles, EmbeddedViewportHost& viewportHost,
-                              EmbeddedExeHost& exeHost, RealGta6Controller& realGta6,
-                              Ps5WizardUi& ps5Wizard,
+                              EmbeddedExeHost& exeHost, DevTargetController& devCtrl,
+                              RealGta6Controller& realGta6, Ps5WizardUi& ps5Wizard,
                               RealGta6OverlayConfig& overlayCfg, RealGta6OverlayUi& overlayUi,
                               float areaX, float areaY, float areaW, float areaH, float dt, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2376,10 +2382,10 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                      pcPort
                          ? (isLiveBg ? "Grand Theft Auto VI Active & Ready"
                                      : (isConnecting ? "Initializing RAGE 9 DX12 Runtime..."
-                                                     : "Launch Grand Theft Auto VI Directly Inside ViceBox X"))
+                                                     : "Launch Grand Theft Auto VI Directly Inside Aetherix"))
                          : (isLiveBg ? "PS5 Remote Play Stream Connected & Ready"
                                      : (isConnecting ? "Connecting Directly to Your PS5..."
-                                                     : "Stream Your Real PS5 Directly Inside This ViceBox X Window")));
+                                                     : "Stream Your Real PS5 Strictly Inside This Aetherix Window")));
         ImGui::PopFont();
         hy += 26.0f;
 
@@ -2452,12 +2458,14 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                 if (viewportHost.IsVisible()) viewportHost.Hide();
                 if (exeHost.IsActive() && !realGta6.IsSessionActive()) exeHost.Stop();
                 ExpandWindowForViewport(g_hWnd);
+                // ARM Win32 SetWinEventHook BEFORE launching chiaki.exe so it NEVER flashes a separate window!
+                exeHost.ArmPreLaunchHook(&devCtrl, overlayCfg.realGta6EmbedMode == 0);
                 RECT vpRect = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
                 std::string err;
                 if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
                     sfx.Play(SfxId::Launch, 0.90f);
                     particles.EmitBurst(btnC, 22, pcPort ? Palette::VicePink : kPs5Blue, Palette::Cyan);
-                    app.PushLog("[REALGTA6] Starting direct in-window Real GTA 6 GPU Compositor session...");
+                    app.PushLog("[REALGTA6] Starting strictly-contained in-window Real GTA 6 session inside Aetherix...");
                 } else {
                     app.ShowToast(err, Palette::VicePink);
                 }
@@ -2759,7 +2767,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
             cdl->AddText(nullptr, 12.5f, SPos(rx + 12.0f, ry + 10.0f), ColAlpha(Palette::Cyan, 0.94f * alpha),
                          "RENDERER:  OpenGL + Auto HW Video Decode\n"
                          "           (Zero Vulkan crash or popup relaunch)\n"
-                         "DISPLAY:   Embedded directly INSIDE ViceBox X\n"
+                         "DISPLAY:   Embedded directly INSIDE Aetherix\n"
                          "           Press F11 anytime for Fullscreen\n"
                          "SECURITY:  Windows DPAPI Encrypted Vault\n"
                          "           (No PSN password ever stored)",
@@ -3224,13 +3232,13 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
 
         float ex = x + 14.0f, ey = y + 10.0f;
         ImGui::SetCursorPos(ImVec2(ex, ey));
-        if (ImGui::Checkbox("fitanyexe  —  Play GTA VI Intro .MP4 + Load Selected .EXE Inside ViceBox X GUI", &app.config.devFitAnyExe)) {
+        if (ImGui::Checkbox("fitanyexe  —  Play GTA VI Intro .MP4 + Load Selected .EXE Inside Aetherix GUI", &app.config.devFitAnyExe)) {
             if (app.config.devFitAnyExe) app.config.devGta6Enabled = true;
             devChanged = true;
             sfx.Play(SfxId::Click, 0.80f);
             app.PushLog(std::string("[DEV] fitanyexe ") + (app.config.devFitAnyExe ? "ENABLED (GTA VI .mp4 intro -> in-GUI embedded .exe)" : "DISABLED"));
             app.ShowToast(app.config.devFitAnyExe
-                              ? "fitanyexe ENABLED! GTA VI plays the intro .mp4 first, then embeds your .exe INSIDE ViceBox X."
+                              ? "fitanyexe ENABLED! GTA VI plays the intro .mp4 first, then embeds your .exe INSIDE Aetherix."
                               : "fitanyexe disabled. Selected .exe will launch in its normal external window.",
                           Palette::VicePink);
         }
@@ -3242,8 +3250,8 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
                      ColAlpha(app.config.devFitAnyExe ? Palette::VicePink : Palette::Cyan, 0.34f * alpha), 8.0f);
 
         const char* fitDesc = app.config.devFitAnyExe
-            ? "ACTIVE: Plays embedded GTA VI intro .mp4 first -> captures target .exe -> strips titlebar/borders/menu/taskbar -> embeds directly inside ViceBox X."
-            : "OFF: Enable fitanyexe to play the GTA VI intro .mp4 first and host your selected .exe directly inside ViceBox X without showing its external GUI frame.";
+            ? "ACTIVE: Plays embedded GTA VI intro .mp4 first -> captures target .exe -> strips titlebar/borders/menu/taskbar -> embeds directly inside Aetherix."
+            : "OFF: Enable fitanyexe to play the GTA VI intro .mp4 first and host your selected .exe directly inside Aetherix without showing its external GUI frame.";
         ImGui::PushFont(fonts.mono);
         cdl->AddText(SPos(ex + 12.0f, stripY + 10.0f),
                      ColAlpha(app.config.devFitAnyExe ? Palette::TextHi : Palette::Cyan, alpha), fitDesc);
@@ -3287,7 +3295,7 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
             app.PushLog("[DEV] Bound GTA VI custom target file: " + picked);
             app.ShowToast(IsExeFilePath(picked)
                               ? (app.config.devFitAnyExe
-                                     ? "Selected .EXE! fitanyexe will play GTA VI intro .mp4 & embed it inside ViceBox X."
+                                     ? "Selected .EXE! fitanyexe will play GTA VI intro .mp4 & embed it inside Aetherix."
                                      : "Selected .EXE! Full Dev Overlay & Fake FPS Limiter armed on launch.")
                               : "Selected GTA VI target file! Launch it from inside the PS5 or Xbox UI.",
                           kDevGold);
@@ -3316,18 +3324,18 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
 
         float cx = x + 14.0f, cy = y + 10.0f;
         ImGui::SetCursorPos(ImVec2(cx, cy));
-        if (ImGui::Checkbox("In-Window GTA VI Dev Overlay (Inside ViceBox X)", &overlayCfg.inWindowDevOverlay)) {
+        if (ImGui::Checkbox("In-Window Rockstar GTA 6 Dev Overlay (Inside Aetherix)", &overlayCfg.inWindowDevOverlay)) {
             app.config.devFullOverlay = false; // Never spawn fullscreen monitor overlay!
             devChanged = true;
             overlayCfg.Save();
             sfx.Play(SfxId::Click, 0.70f);
-            app.PushLog(std::string("[DEV] In-Window GTA VI Dev Overlay ") + (overlayCfg.inWindowDevOverlay ? "ON" : "OFF"));
+            app.PushLog(std::string("[DEV] In-Window Rockstar GTA 6 Dev Overlay ") + (overlayCfg.inWindowDevOverlay ? "ON" : "OFF"));
         }
         cy += 32.0f;
         cdl->AddText(nullptr, 13.0f, SPos(cx, cy), ColAlpha(Palette::TextMid, 0.94f * alpha),
-                     "Draws the RAGE 9 DevKit telemetry HUD strictly INSIDE the ViceBox X\n"
-                     "window (never fullscreen on your monitor). Works on Real GTA 6 too.\n"
-                     "Press [F10] or [U] anytime in-game to customize or hide.",
+                     "Customizable 8-module Rockstar Americas_1 / RAGE 9 DevKit HUD strictly\n"
+                     "INSIDE Aetherix (jet-black RAGE 9 live console ON by default).\n"
+                     "Press [F10] to toggle or [U] -> Dev Overlay Studio to customize.",
                      nullptr, halfW - 28.0f);
     }
 
@@ -3440,7 +3448,7 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
         cdl->AddText(nullptr, 13.0f, SPos(x + 14.0f, y + 8.0f), ColAlpha(Palette::TextHi, 0.92f * alpha),
                      app.config.devFitAnyExe
                          ? "FITANYEXE ARMED: Pressing Play on GTA VI inside PS5/Xbox/ViceOS (or below) plays the embedded GTA VI\n"
-                           ".mp4 intro first, then embeds your selected .exe directly INSIDE ViceBox X without showing its external GUI."
+                           ".mp4 intro first, then embeds your selected .exe directly INSIDE Aetherix without showing its external GUI."
                          : "CONSOLE-UI LAUNCH RULE: Selected file launches when you press Play on Grand Theft Auto VI inside PS5, Xbox,\n"
                            "or ViceOS UI. (For real PS5 Remote Play, use the dedicated 'REAL GTA 6' tab in the top bar!)",
                      nullptr, w - 28.0f);
@@ -3537,11 +3545,11 @@ static void RenderLaunchOverlay(AppState& app, const FontSet& fonts, SoundEngine
                 bool ok = viewportHost.OpenUrl(app.launchTargetUrl, ActiveViewportTopOffset(),
                                                rc.right - rc.left, rc.bottom - rc.top);
                 if (ok) {
-                    app.launchViewportStatus = "Embedded ViceBox X Viewport (WebView2)";
-                    app.PushLog("[VIEWPORT] Mounted INSIDE ViceBox X emulator viewport -> " + app.launchTargetUrl);
+                    app.launchViewportStatus = "Embedded Aetherix Viewport (WebView2)";
+                    app.PushLog("[VIEWPORT] Mounted INSIDE Aetherix emulator viewport -> " + app.launchTargetUrl);
                     app.launching = false;
                     app.launchOverlayAlpha = 0.0f;
-                    app.ShowToast("Running INSIDE ViceBox X Viewport (F11 for Fullscreen)", app.launchAccent);
+                    app.ShowToast("Running INSIDE Aetherix Viewport (F11 for Fullscreen)", app.launchAccent);
                     return;
                 }
             }
@@ -3633,7 +3641,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     wc.hIconSm = wc.hIcon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"ViceBoxXEmulatorClass";
+    wc.lpszClassName = L"AetherixStudioWindowClass";
     RegisterClassExW(&wc);
 
     RECT workArea{};
@@ -3648,7 +3656,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     g_hWnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         wc.lpszClassName,
-        L"ViceBox X v5.0 — SaaS Workspace (Real GTA 6 · 500Hz Mouse · 5 Pro Themes · Frame Gen · ReShade · Updates)",
+        L"Aetherix v6.0 — Next-Gen SaaS Console Studio (Real GTA 6 · Rockstar Dev Overlay · 500Hz Mouse · Frame Gen)",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, nullptr);
@@ -3742,8 +3750,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         if (overlayCfg.pcPortShowcaseMode != lastPcPortTitle) {
             lastPcPortTitle = overlayCfg.pcPortShowcaseMode;
             SetWindowTextW(g_hWnd, lastPcPortTitle
-                ? L"Grand Theft Auto VI — PC Port (ViceBox X v5.0 SaaS · RAGE 9 DX12)"
-                : L"ViceBox X v5.0 — SaaS Workspace (Real GTA 6 · 500Hz Mouse · 5 Pro Themes · Frame Gen · ReShade · Updates)");
+                ? L"Grand Theft Auto VI — PC Port (Aetherix v6.0 · RAGE 9 DX12)"
+                : L"Aetherix v6.0 — Next-Gen SaaS Console Studio (Real GTA 6 · Rockstar Dev Overlay · 500Hz Mouse · Frame Gen)");
         }
     };
     SyncWindowTitleForMode();
@@ -3753,7 +3761,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             mediaRecorder.StopRecording();
             std::string saved = mediaRecorder.GetStatus().lastSavedPath;
             app.PushLog("[RECORDER] Stopped recording -> " + saved);
-            app.ShowToast("Saved MP4 recording to Documents\\ViceBox X Recordings!", Palette::Emerald);
+            app.ShowToast("Saved MP4 recording to Documents\\Aetherix Recordings!", Palette::Emerald);
         } else {
             int rw = gpuCompositor.GetOutputWidth();
             int rh = gpuCompositor.GetOutputHeight();
@@ -3812,14 +3820,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 HWND tHwnd = exeHost.GetTargetHwnd();
                 capturedChiakiHwnd = tHwnd;
                 kbmEngine.SetTargetChiakiHwnd(tHwnd);
-                if (compOk && tHwnd) {
+                if (compOk && tHwnd && exeHost.IsCompositorCaptureMode()) {
                     gpuCompositor.StartCapture(tHwnd);
                     app.PushLog("[COMPOSITOR] GPU capture active (" + gpuCompositor.GetTelemetry().backendLabel +
-                                ") — Frame Gen, ReShade FX, In-Window Dev HUD & Recorder ready!");
+                                ") — Frame Gen, ReShade FX, Customizable Rockstar Dev HUD & Recorder ready!");
                 }
                 app.ShowToast(overlayCfg.pcPortShowcaseMode
-                                  ? "Grand Theft Auto VI live — Press [U] for KBM, Frame Gen, ReShade & Recorder"
-                                  : "Real GTA 6 Live inside ViceBox X — Press [U] for Controls, Frame Gen & ReShade!",
+                                  ? "Grand Theft Auto VI live — Press [U] for KBM, Frame Gen, ReShade & Dev Studio"
+                                  : "Real GTA 6 locked INSIDE Aetherix — Press [U] for Controls, Frame Gen & Dev Overlay Studio!",
                               overlayCfg.pcPortShowcaseMode ? Palette::VicePink : kPs5Blue);
             } else {
                 {
@@ -3829,7 +3837,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                     sharedState.fitExeError.clear();
                 }
                 viewportHost.Hide();
-                app.ShowToast(exeName + " embedded INSIDE ViceBox X viewport (F11 for Fullscreen)", Palette::VicePink);
+                app.ShowToast(exeName + " embedded INSIDE Aetherix viewport (F11 for Fullscreen)", Palette::VicePink);
             }
         },
         [&](const std::string& exeName) {
@@ -3863,7 +3871,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 GetClientRect(g_hWnd, &rc);
                 viewportHost.OpenUrl(httpServer.BaseUrl() + retRoute, ActiveViewportTopOffset(),
                                      rc.right - rc.left, rc.bottom - rc.top);
-                app.ShowToast(exeName + " closed — returned to ViceBox X", Palette::Cyan);
+                app.ShowToast(exeName + " closed — returned to Aetherix", Palette::Cyan);
             }
         },
         [&](const std::string& errMsg) {
@@ -3902,8 +3910,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ParticleSystem particles;
     particles.Init(static_cast<float>(winW), static_cast<float>(winH));
 
-    app.PushLog(std::string("[HYPERVISOR] ViceBox X v5.0 SAAS initialized (Theme: ") + GetActiveTheme().name +
-                " | 500Hz Smooth Mouse + Theme Studio + Updates Hub + Black RAGE 9 Dev Console + Frame Gen + ReShade + Recorder)");
+    app.PushLog(std::string("[HYPERVISOR] Aetherix v6.0 initialized (Theme: ") + GetActiveTheme().name +
+                " | True In-Window Real GTA 6 Containment + Rockstar Dev Overlay Studio + 500Hz Mouse + Frame Gen + ReShade)");
     app.PushLog(compOk
                     ? "[COMPOSITOR] D3D11 HLSL Optical-Flow FrameGen & ReShade FX shader pipeline compiled cleanly"
                     : "[COMPOSITOR] WARNING: D3D11 shader compiler unavailable — compositor fallback");
@@ -3979,10 +3987,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 RECT rc{};
                 GetClientRect(g_hWnd, &rc);
                 exeHost.SetSupersample720p(app.config.realGta6Supersample720p);
-                // Attach chiaki.exe in GPU Compositor mode (pinned cleanly behind ViceBox X, zero taskbar icon,
-                // 100% WGC-capturable for Frame Gen, ReShade FX, In-Window Dev HUD, U-Key GUI & Recorder!)
+                // Zero-delay attach: intercept chiaki.exe on frame 0 so it NEVER opens a separate window!
+                const bool useCompositor = (overlayCfg.realGta6EmbedMode == 0);
                 exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top,
-                                    /*settleDelayMs=*/300, /*compositorCaptureMode=*/true);
+                                    /*settleDelayMs=*/0, /*compositorCaptureMode=*/useCompositor);
             }
             if (exeHost.IsActive()) {
                 RECT rc{};
@@ -3996,7 +4004,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 if (curHwnd && curHwnd != capturedChiakiHwnd) {
                     capturedChiakiHwnd = curHwnd;
                     kbmEngine.SetTargetChiakiHwnd(curHwnd);
-                    if (compOk) gpuCompositor.StartCapture(curHwnd);
+                    if (compOk && exeHost.IsCompositorCaptureMode()) gpuCompositor.StartCapture(curHwnd);
+                }
+                // Automatic safety net: if WGC stealth capture didn't yield a frame within 2.8s,
+                // seamlessly upgrade to true Win32 SetParent(WS_CHILD) directly inside Aetherix!
+                if (exeHost.IsCompositorCaptureMode() &&
+                    exeHost.GetDockedDurationMs() > 2800ULL &&
+                    !gpuCompositor.HasValidFrame()) {
+                    gpuCompositor.StopCapture();
+                    if (exeHost.FallbackToTrueChildEmbed("WGC frame timeout — direct child containment active")) {
+                        app.ShowToast("Real GTA 6 switched to Direct Child Embed strictly inside Aetherix!", Palette::Cyan);
+                    }
                 }
             }
 
@@ -4026,7 +4044,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8/Alt] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
         // =========================================================================
         const bool winFocused = (GetForegroundWindow() == g_hWnd);
-        const bool inRealGta6Context = g_IsRealGta6Live || (app.screen == AppScreen::Dashboard && app.activeTab == 1);
+        const bool inRealGta6Context = g_IsRealGta6Live || (app.screen == AppScreen::Dashboard);
 
         bool f11Down = ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);
         if (f11Down && !prevF11Down &&
@@ -4157,7 +4175,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                         disp.x, dt, elapsedTime);
 
         if (exeHost.IsVisible()) {
-            if (g_IsRealGta6Live && !gpuCompositor.HasValidFrame()) {
+            if (g_IsRealGta6Live && exeHost.IsCompositorCaptureMode() && !gpuCompositor.HasValidFrame()) {
                 // Brief smooth spinner ONLY until the very first video frame renders (never stuck over live gameplay!)
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 center(disp.x * 0.5f, vpTopF + vpHF * 0.5f - 18.0f);
@@ -4222,7 +4240,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 RenderOverviewTab(app, fonts, sfx, particles, viewportHost, exeHost, realGta6, overlayCfg, kbmEngine,
                                   wsX, wsY, wsW, wsH, dt, elapsedTime, combinedA);
             } else if (app.activeTab == 1) {
-                RenderRealGta6Tab(app, fonts, sfx, particles, viewportHost, exeHost, realGta6, ps5Wizard,
+                RenderRealGta6Tab(app, fonts, sfx, particles, viewportHost, exeHost, devCtrl, realGta6, ps5Wizard,
                                   overlayCfg, overlayUi,
                                   wsX, wsY, wsW, wsH, dt, combinedA);
             } else if (app.activeTab == 2) {
@@ -4255,8 +4273,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
 
         ImGui::End();
 
-        // Render In-Window RAGE 9 Dev Telemetry Overlay + Quick Status Badges strictly INSIDE ViceBox X!
-        if (g_IsRealGta6Live) {
+        // Render Customizable Rockstar GTA 6 / RAGE 9 Dev Overlay strictly INSIDE Aetherix!
+        // Works live over Real GTA 6 AND in Live Dashboard Preview mode when customizing!
+        const bool showDevOverlayPreview = !g_IsRealGta6Live && !anyChildViewport &&
+                                           app.screen == AppScreen::Dashboard &&
+                                           overlayCfg.inWindowDevOverlay && overlayCfg.devPreviewOnDashboard;
+        if (g_IsRealGta6Live || showDevOverlayPreview) {
             const VirtualPadState padSnap = kbmEngine.GetLiveState();
             const RecorderStatus  recSnap = mediaRecorder.GetStatus();
             const auto ps5St = realGta6.GetStatus().stats;
@@ -4273,14 +4295,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 ? (std::to_string(compTel.sourceWidth) + "x" + std::to_string(compTel.sourceHeight))
                 : (app.config.realGta6Res1080p ? "1920x1080" : "1280x720");
             hwIn.codecLabel   = app.config.realGta6UseHevc ? "HEVC" : "H.264";
-            hwIn.sessionLive  = true;
+            hwIn.sessionLive  = g_IsRealGta6Live;
             hwIn.isDevAccount = app.isFoxxyDev;
             hwIn.timeSec      = elapsedTime;
 
+            const float ovX = g_IsRealGta6Live ? 0.0f : kSidebarWidth;
+            const float ovW = g_IsRealGta6Live ? disp.x : std::max(300.0f, disp.x - kSidebarWidth);
             overlayUi.RenderInWindowDevOverlay(overlayCfg, compTel, padSnap, recSnap, hwIn,
-                                               0.0f, vpTopF, disp.x, vpHF, fonts.bold, fonts.mono);
-            overlayUi.RenderViewportQuickHints(overlayCfg, padSnap, recSnap,
-                                               0.0f, vpTopF, disp.x, vpHF, elapsedTime, fonts.mono);
+                                               ovX, vpTopF, ovW, vpHF, fonts.bold, fonts.mono);
+            if (g_IsRealGta6Live) {
+                overlayUi.RenderViewportQuickHints(overlayCfg, padSnap, recSnap,
+                                                   0.0f, vpTopF, disp.x, vpHF, elapsedTime, fonts.mono);
+            }
         }
 
         // Render [U] Key Real GTA 6 Control Center Overlay GUI (KBM Mapper, 30->60 Frame Gen, ReShade FX, Dev Log, Recorder)
@@ -4318,7 +4344,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 app.ApplyRealGta6Settings(rs);
                 app.realGta6ReadyCache = realGta6.HasRegisteredPs5();
                 SaveConfig(app.config);
-                app.ShowToast("PS5 settings saved! Click 'CONNECT TO PS5' to play inside ViceBox X.", kPs5Blue);
+                app.ShowToast("PS5 settings saved! Click 'CONNECT TO PS5' to play inside Aetherix.", kPs5Blue);
             },
             [&](const std::string& m) { app.PushLog(m); });
 

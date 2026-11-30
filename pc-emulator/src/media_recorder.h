@@ -87,7 +87,7 @@ public:
         if (!SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, docs))) {
             GetTempPathW(MAX_PATH, docs);
         }
-        std::wstring dir = std::wstring(docs) + L"\\ViceBox X Recordings";
+        std::wstring dir = std::wstring(docs) + L"\\Aetherix Recordings";
         CreateDirectoryW(dir.c_str(), nullptr);
         return dir;
     }
@@ -187,11 +187,11 @@ public:
         recBitrateBps_ = std::clamp(cfg.recBitrateMbps, 6, 40) * 1000000;
         cfgSnapshot_ = cfg;
 
-        // Build timestamped filename in Documents\ViceBox X Recordings
+        // Build timestamped filename in Documents\Aetherix Recordings
         SYSTEMTIME st{};
         GetLocalTime(&st);
         wchar_t fname[128]{};
-        std::swprintf(fname, 128, L"\\ViceBox_GTA6_%04u%02u%02u_%02u%02u%02u.mp4",
+        std::swprintf(fname, 128, L"\\Aetherix_GTA6_%04u%02u%02u_%02u%02u%02u.mp4",
                       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         outPathW_ = GetRecordingsDirW() + fname;
 

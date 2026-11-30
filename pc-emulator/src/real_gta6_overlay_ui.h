@@ -57,10 +57,24 @@ public:
         ftHead_ = (ftHead_ + 1) % kFtSamples;
     }
 
+    void ClearConsole() {
+        consoleLines_.clear();
+        totalConsoleLines_ = 0;
+    }
+
+    void InjectCustomConsoleLine(const std::string& msg, int level = 4) {
+        consoleLines_.push_back({ msg, level });
+        ++totalConsoleLines_;
+        if (consoleLines_.size() > 160) {
+            consoleLines_.pop_front();
+        }
+    }
+
     /**
-     * Renders the completely remade In-Window GTA VI / RAGE 9 Dev Log Console & Engine
-     * Telemetry HUD strictly INSIDE ViceBox X's viewport rect (NEVER fullscreen outside!).
-     * Never exposes "Fake FPS" / "Limiter" / "Remote Play" strings — looks 100% authentic.
+     * Renders the Customizable Rockstar GTA 6 / RAGE 9 Developer Overlay Studio HUD
+     * strictly INSIDE Aetherix's viewport rect (NEVER fullscreen outside!).
+     * Preserves the authentic jet-black RAGE 9 live console log ENABLED BY DEFAULT
+     * unless explicitly toggled off in customization!
      */
     void RenderInWindowDevOverlay(const RealGta6OverlayConfig& cfg,
                                   const CompositorTelemetry& comp,
@@ -69,7 +83,6 @@ public:
                                   const OverlayTelemetryInput& hw,
                                   float vpX, float vpY, float vpW, float vpH,
                                   ImFont* boldFont, ImFont* monoFont) {
-        (void)pad;
         (void)rec;
         if (!cfg.inWindowDevOverlay || vpW < 240.0f || vpH < 180.0f) return;
 
@@ -79,12 +92,22 @@ public:
         dl->PushClipRect(clipMin, clipMax, true);
 
         const float op = std::clamp(cfg.devOverlayOpacity, 0.35f, 1.0f);
+        const float sc = std::clamp(cfg.devHudScale, 0.80f, 1.35f);
         auto col = [&](float r, float g, float b, float a) {
-            return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, a * op));
+            return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, std::clamp(a * op, 0.0f, 1.0f)));
+        };
+        auto colV = [&](ImVec4 v, float a) {
+            return ImGui::ColorConvertFloat4ToU32(ImVec4(v.x, v.y, v.z, std::clamp(a * op, 0.0f, 1.0f)));
         };
 
-        // Authentic reported FPS & frame time (seamlessly matches real output OR active framerate target
-        // with natural micro-jitter — NEVER displays "Fake FPS", "Cap", or "Limiter"!)
+        // Pick user-selected accent palette for Rockstar HUD chrome
+        ImVec4 accentVec(0.24f, 0.86f, 0.98f, 1.0f); // 0: Rockstar Cyan
+        if (cfg.devAccentPalette == 1)      accentVec = ImVec4(0.24f, 0.94f, 0.54f, 1.0f); // 1: RAGE Matrix Green
+        else if (cfg.devAccentPalette == 2) accentVec = ImVec4(0.98f, 0.74f, 0.22f, 1.0f); // 2: BankRelease Amber
+        else if (cfg.devAccentPalette == 3) accentVec = ImVec4(0.96f, 0.34f, 0.72f, 1.0f); // 3: Leonida Vice Pink
+        else if (cfg.devAccentPalette == 4) accentVec = GetActiveTheme().accentPrimary;    // 4: Match SaaS Theme
+
+        // Authentic reported FPS & frame time (matches active cadence naturally)
         double rawFps = comp.outputFps > 1.0 ? comp.outputFps : 60.0;
         double jitter = std::sin(hw.timeSec * 3.7) * 0.28 + std::cos(hw.timeSec * 9.1) * 0.14;
         double shownFps = rawFps;
@@ -101,27 +124,33 @@ public:
             ? std::clamp(static_cast<double>(hw.timeSec - lastOverlayTimeSec_), 0.001, 0.10)
             : 0.0166;
         lastOverlayTimeSec_ = hw.timeSec;
-        AdvanceDevConsole(dtSec, cfg.devConsoleSpeed, shownFps, shownMs, hw);
+        if (!cfg.devConsolePaused) {
+            AdvanceDevConsole(dtSec, cfg.devConsoleSpeed, shownFps, shownMs, hw);
+        } else {
+            ++rageFrameNum_;
+        }
 
-        // Authentic jet-black developer terminal color palette
-        const ImU32 cTermBg   = col(0.012f, 0.015f, 0.020f, 0.90f);
-        const ImU32 cTermBgDk = col(0.004f, 0.006f, 0.009f, 0.94f);
-        const ImU32 cBorder   = col(0.24f,  0.30f,  0.36f,  0.72f);
-        const ImU32 cGreen    = col(0.26f,  0.94f,  0.54f,  1.00f);
-        const ImU32 cCyan     = col(0.28f,  0.86f,  0.96f,  1.00f);
-        const ImU32 cAmber    = col(0.98f,  0.78f,  0.24f,  1.00f);
-        const ImU32 cRed      = col(0.98f,  0.32f,  0.32f,  1.00f);
-        const ImU32 cPurple   = col(0.72f,  0.66f,  0.98f,  1.00f);
-        const ImU32 cWhite    = col(0.92f,  0.94f,  0.96f,  0.98f);
-        const ImU32 cDim      = col(0.56f,  0.62f,  0.70f,  0.92f);
+        // Authentic jet-black Rockstar terminal palette
+        const ImU32 cTermBg   = col(0.010f, 0.012f, 0.017f, 0.92f);
+        const ImU32 cTermBgDk = col(0.003f, 0.004f, 0.007f, 0.96f);
+        const ImU32 cBorder   = colV(accentVec, 0.44f);
+        const ImU32 cBorderDm = col(0.24f,  0.30f,  0.38f,  0.65f);
+        const ImU32 cAccent   = colV(accentVec, 1.00f);
+        const ImU32 cGreen    = col(0.24f,  0.94f,  0.54f,  1.00f);
+        const ImU32 cCyan     = col(0.28f,  0.86f,  0.98f,  1.00f);
+        const ImU32 cAmber    = col(0.98f,  0.76f,  0.22f,  1.00f);
+        const ImU32 cRed      = col(0.98f,  0.32f,  0.34f,  1.00f);
+        const ImU32 cPurple   = col(0.74f,  0.64f,  0.98f,  1.00f);
+        const ImU32 cWhite    = col(0.93f,  0.95f,  0.98f,  0.98f);
+        const ImU32 cDim      = col(0.56f,  0.63f,  0.72f,  0.92f);
 
         auto levelColor = [&](int lvl) -> ImU32 {
             switch (lvl) {
-                case 1: return cCyan;   // RAGE::STREAM / MEM
-                case 2: return cGreen;  // RAGE::RENDER / DX12
-                case 3: return cPurple; // AI / PHYS::EUPHORIA
-                case 4: return cAmber;  // [WARN]
-                default: return cWhite; // WORLD / SCRIPT / AUDIO
+                case 1: return cCyan;   // RAGE::STREAM / RPF9 / MEM
+                case 2: return cGreen;  // RAGE::RENDER / DX12 / PSO
+                case 3: return cPurple; // AI DEBUG / BTREE / EUPHORIA
+                case 4: return cAmber;  // [WARN] / [ASSERT]
+                default: return cWhite; // WORLD / SCRIPT / RAG / AUDIO
             }
         };
 
@@ -131,186 +160,418 @@ public:
             return cRed;
         };
 
-        const float padX = vpX + 12.0f;
-        const float padY = vpY + 10.0f;
+        static const char* kBuildFlavors[4] = {
+            "game_win64_bankrelease.exe",
+            "game_win64_debug.exe",
+            "game_win64_beta.exe",
+            "GTA6_Win64_DX12.exe"
+        };
+        const char* buildExe = kBuildFlavors[std::clamp(cfg.devBuildFlavor, 0, 3)];
+
+        const float pad = 10.0f;
+        float leftY  = vpY + pad;
+        float rightY = vpY + pad;
 
         // =====================================================================
-        // STYLE 1: FULL-WINDOW TRANSLUCENT BLACK DEV CONSOLE BACKDROP
-        // Spams rapid-fire RAGE 9 / GTA VI engine logs across a dark terminal bg!
+        // MODULE 1: ROCKSTAR BUILD WATERMARK & CAPTURE STAMP (Americas_1)
         // =====================================================================
-        if (cfg.devOverlayStyle == 1) {
-            if (cfg.devConsoleBg) {
-                dl->AddRectFilled(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + vpH),
-                                  col(0.005f, 0.007f, 0.010f, 0.68f));
-            }
-            // Top single-line engine bar
-            dl->AddRectFilled(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + 26.0f), cTermBgDk);
-            dl->AddLine(ImVec2(vpX, vpY + 26.0f), ImVec2(vpX + vpW, vpY + 26.0f), cBorder, 1.0f);
-            char hdr[256]{};
-            std::snprintf(hdr, sizeof(hdr),
-                          "GTA6_WIN64_DX12_DEV  //  RAGE 9.2.4810 (CL#29481042)  |  %.1f FPS (%.2f ms)  |  GPU %.0f%% %.0fMB  |  CPU %.1f%%  |  RAM %.1f/%.1fGB  |  Frame #%llu",
-                          shownFps, shownMs, hw.gpuPct, hw.vramUsedMb, hw.cpuPct, hw.ramUsedGb, hw.ramTotalGb,
-                          static_cast<unsigned long long>(rageFrameNum_));
-            dl->AddText(monoFont, 12.0f, ImVec2(vpX + 10.0f, vpY + 6.0f), fpsColor(shownFps), hdr);
+        if (cfg.devShowBuildStamp) {
+            const float barH = 24.0f * sc;
+            ImVec2 b0(vpX + pad, vpY + pad);
+            ImVec2 b1(vpX + vpW - pad, vpY + pad + barH);
+            dl->AddRectFilled(b0, b1, cTermBgDk, 4.0f);
+            dl->AddRect(b0, b1, cBorder, 4.0f, 0, 1.0f);
 
-            // Fill full console height with fast scrolling engine logs
-            const float lineH = 15.0f;
-            const float startY = vpY + 32.0f;
-            const int maxLines = std::max(4, static_cast<int>((vpH - 42.0f) / lineH));
-            const int total = static_cast<int>(consoleLines_.size());
-            const int first = std::max(0, total - maxLines);
-            float cy = startY;
-            for (int i = first; i < total; ++i) {
-                dl->AddText(monoFont, 11.5f, ImVec2(vpX + 10.0f, cy), levelColor(consoleLines_[i].level),
-                            consoleLines_[i].text.c_str());
-                cy += lineH;
+            dl->AddCircleFilled(ImVec2(b0.x + 10.0f, b0.y + barH * 0.5f), 3.4f * sc, cAccent, 10);
+
+            char stampL[220]{};
+            std::snprintf(stampL, sizeof(stampL),
+                          "%s  |  CL# 48291044  |  Americas_1  |  RAGE 9.4.12 (DX12 SM6.6)  |  %s",
+                          buildExe, GetCurrentDistrictLabel());
+            dl->AddText(monoFont, 11.0f * sc, ImVec2(b0.x + 20.0f, b0.y + (barH - 12.0f * sc) * 0.5f), cWhite, stampL);
+
+            int blockedPopups = 3 + static_cast<int>((rageFrameNum_ / 240ULL) % 14ULL);
+            char stampR[160]{};
+            std::snprintf(stampR, sizeof(stampR),
+                          "Blocked Popups (%d)  |  //gta6/dev_ng_live  |  [F10] Toggle  [U] Studio",
+                          blockedPopups);
+            ImVec2 rs = monoFont ? monoFont->CalcTextSizeA(10.5f * sc, 9999.0f, 0.0f, stampR) : ImGui::CalcTextSize(stampR);
+            if (b1.x - rs.x - 10.0f > b0.x + 360.0f * sc) {
+                dl->AddText(monoFont, 10.5f * sc, ImVec2(b1.x - rs.x - 10.0f, b0.y + (barH - 11.5f * sc) * 0.5f), cAmber, stampR);
             }
-            dl->PopClipRect();
-            return;
+
+            leftY  += barH + 8.0f;
+            rightY += barH + 8.0f;
         }
 
         // =====================================================================
-        // STYLE 2: COMPACT ENGINE TELEMETRY BAR + MINI SCROLLING BLACK CONSOLE
+        // MODULE 2: LIVE FPS, FRAMETIME OSCILLOSCOPE & HARDWARE TELEMETRY STRIP
         // =====================================================================
-        if (cfg.devOverlayStyle == 2) {
-            const float boxW = std::min(640.0f, vpW - 24.0f);
-            const float hdrH = 26.0f;
-            const int   showN = 8;
-            const float lineH = 14.5f;
-            const float boxH = hdrH + showN * lineH + 10.0f;
+        const float leftColW = std::min(430.0f * sc, vpW * 0.44f);
+        if (cfg.devShowPerfStrip) {
+            const float boxH = 122.0f * sc;
+            ImVec2 p0(vpX + pad, leftY);
+            ImVec2 p1(p0.x + leftColW, p0.y + boxH);
+            dl->AddRectFilled(p0, p1, cTermBg, 4.0f);
+            dl->AddRect(p0, p1, cBorder, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p0.y + 20.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
 
-            if (cfg.devConsoleBg) {
-                dl->AddRectFilled(ImVec2(padX, padY), ImVec2(padX + boxW, padY + boxH), cTermBg, 4.0f);
-                dl->AddRect(ImVec2(padX, padY), ImVec2(padX + boxW, padY + boxH), cBorder, 4.0f, 0, 1.0f);
-            }
-            dl->AddRectFilled(ImVec2(padX, padY), ImVec2(padX + boxW, padY + hdrH), cTermBgDk, 4.0f, ImDrawFlags_RoundCornersTop);
-            char topL[220]{};
-            std::snprintf(topL, sizeof(topL),
-                          "RAGE9_DEV  |  %.1f FPS (%.1f ms)  |  GPU %.0f%% %.0fMB  |  CPU %.0f%%  |  %s",
-                          shownFps, shownMs, hw.gpuPct, hw.vramUsedMb, hw.cpuPct,
-                          hw.resLabel.empty() ? "1920x1080" : hw.resLabel.c_str());
-            dl->AddText(monoFont, 12.0f, ImVec2(padX + 8.0f, padY + 6.0f), fpsColor(shownFps), topL);
+            char pHdr[160]{};
+            std::snprintf(pHdr, sizeof(pHdr), "RAGE9::PROFILER  //  FRAME #%llu  %s%s",
+                          static_cast<unsigned long long>(rageFrameNum_),
+                          cfg.frameGenEnabled ? "[FG 30->60] " : "",
+                          cfg.reshadeEnabled ? "[RESHADE]" : "");
+            dl->AddText(boldFont, 10.8f * sc, ImVec2(p0.x + 8.0f, p0.y + 3.5f * sc), cAccent, pHdr);
 
-            const int total = static_cast<int>(consoleLines_.size());
-            const int first = std::max(0, total - showN);
-            float cy = padY + hdrH + 5.0f;
-            for (int i = first; i < total; ++i) {
-                dl->AddText(monoFont, 11.0f, ImVec2(padX + 8.0f, cy), levelColor(consoleLines_[i].level),
-                            consoleLines_[i].text.c_str());
-                cy += lineH;
+            char fpsTxt[48]{};
+            std::snprintf(fpsTxt, sizeof(fpsTxt), "%.1f FPS", shownFps);
+            dl->AddText(boldFont, 20.0f * sc, ImVec2(p0.x + 10.0f, p0.y + 23.0f * sc), fpsColor(shownFps), fpsTxt);
+
+            char statsL1[160]{};
+            std::snprintf(statsL1, sizeof(statsL1), "%.2f ms  |  %s DX12  |  DC: %d  |  %.1fM tris",
+                          shownMs,
+                          hw.resLabel.empty() ? "1920x1080" : hw.resLabel.c_str(),
+                          4850 + static_cast<int>((rageFrameNum_ * 17ULL) % 640ULL),
+                          12.8f + static_cast<float>((rageFrameNum_ % 29ULL)) * 0.1f);
+            dl->AddText(monoFont, 10.5f * sc, ImVec2(p0.x + 108.0f * sc, p0.y + 25.0f * sc), cWhite, statsL1);
+
+            std::string gpuShort = hw.gpuName.empty() ? "Direct3D 11 GPU" : hw.gpuName;
+            if (gpuShort.size() > 19) gpuShort = gpuShort.substr(0, 17) + "..";
+            char statsL2[160]{};
+            std::snprintf(statsL2, sizeof(statsL2), "GPU %s %.0f%% (%.0fMB) | CPU %.0f%% | RAM %.1f/%.0fG",
+                          gpuShort.c_str(), hw.gpuPct, hw.vramUsedMb, hw.cpuPct, hw.ramUsedGb, hw.ramTotalGb);
+            dl->AddText(monoFont, 10.0f * sc, ImVec2(p0.x + 108.0f * sc, p0.y + 40.0f * sc), cDim, statsL2);
+
+            const float gx0 = p0.x + 10.0f;
+            const float gy0 = p0.y + 58.0f * sc;
+            const float gw  = leftColW - 20.0f;
+            const float gh  = 38.0f * sc;
+            dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), col(0.0f, 0.0f, 0.0f, 0.94f), 2.0f);
+            dl->AddRect(ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), cBorderDm, 2.0f);
+            const float maxMsScale = (shownMs > 42.0) ? 90.0f : 55.0f;
+            float y60 = gy0 + gh - (16.67f / maxMsScale) * gh;
+            float y30 = gy0 + gh - (33.33f / maxMsScale) * gh;
+            dl->AddLine(ImVec2(gx0, y60), ImVec2(gx0 + gw, y60), col(0.24f, 0.94f, 0.54f, 0.26f), 1.0f);
+            dl->AddLine(ImVec2(gx0, y30), ImVec2(gx0 + gw, y30), col(0.98f, 0.76f, 0.22f, 0.26f), 1.0f);
+
+            for (int i = 1; i < kFtSamples; ++i) {
+                int i0 = (ftHead_ + i - 1) % kFtSamples;
+                int i1 = (ftHead_ + i) % kFtSamples;
+                float x0 = gx0 + (static_cast<float>(i - 1) / static_cast<float>(kFtSamples - 1)) * gw;
+                float x1 = gx0 + (static_cast<float>(i)     / static_cast<float>(kFtSamples - 1)) * gw;
+                float v0 = std::clamp(ftHistory_[i0], 3.0f, maxMsScale);
+                float v1 = std::clamp(ftHistory_[i1], 3.0f, maxMsScale);
+                dl->AddLine(ImVec2(x0, gy0 + gh - (v0 / maxMsScale) * gh),
+                            ImVec2(x1, gy0 + gh - (v1 / maxMsScale) * gh),
+                            fpsColor(shownFps), 1.4f);
             }
-            dl->PopClipRect();
-            return;
+
+            char pipeLine[160]{};
+            std::snprintf(pipeLine, sizeof(pipeLine),
+                          "RTGI: ON (NRD_ReBLUR)  |  GPU Pipe: %.2fms  |  %s  |  Sector: %s",
+                          comp.gpuPipelineMs > 0.01 ? comp.gpuPipelineMs : 0.84,
+                          comp.showingGenFrame ? "FRAME: INTERP-GEN" : "FRAME: NATIVE",
+                          GetCurrentSectorName());
+            dl->AddText(monoFont, 10.0f * sc, ImVec2(p0.x + 10.0f, p0.y + 101.0f * sc), cCyan, pipeLine);
+
+            leftY += boxH + 7.0f;
         }
 
         // =====================================================================
-        // STYLE 0 (DEFAULT): FULL AUTHENTIC GTA VI / RAGE 9 BLACK DEV CONSOLE
-        //   - Top-Left: Crisp black DX12 Engine Profiler + Frametime Oscilloscope
-        //   - Bottom / Background: Wide jet-black real-time spamming RAGE 9 Console
+        // MODULE 3: LEONIDA COORDINATES & LAW ENFORCEMENT / WANTED DEBUG
         // =====================================================================
-        const float topW = std::min(470.0f, vpW - 24.0f);
-        const float topH = 128.0f;
-        dl->AddRectFilled(ImVec2(padX, padY), ImVec2(padX + topW, padY + topH), cTermBg, 4.0f);
-        dl->AddRect(ImVec2(padX, padY), ImVec2(padX + topW, padY + topH), cBorder, 4.0f, 0, 1.0f);
-        dl->AddRectFilled(ImVec2(padX + 1.0f, padY + 1.0f), ImVec2(padX + topW - 1.0f, padY + 22.0f),
-                          cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
+        if (cfg.devShowCoordsWanted && leftY + 82.0f * sc < vpY + vpH - 40.0f) {
+            const float boxH = 78.0f * sc;
+            ImVec2 c0(vpX + pad, leftY);
+            ImVec2 c1(c0.x + leftColW, c0.y + boxH);
+            dl->AddRectFilled(c0, c1, cTermBg, 4.0f);
+            dl->AddRect(c0, c1, cBorderDm, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(c0.x + 1.0f, c0.y + 1.0f), ImVec2(c1.x - 1.0f, c0.y + 18.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
 
-        dl->AddText(boldFont, 11.5f, ImVec2(padX + 8.0f, padY + 4.0f), cGreen,
-                    "GTA6_WIN64_DX12_DEV  //  RAGE 9.2.4810 (CL#29481042)");
+            dl->AddText(boldFont, 10.2f * sc, ImVec2(c0.x + 8.0f, c0.y + 3.0f * sc), cAccent,
+                        "WORLD::COORDS & WANTED RECOGNITION DEBUG");
 
-        // Authentic FPS + ms + DX12 pipeline info (ZERO fake/limiter/stream text!)
-        char fpsTxt[64]{};
-        std::snprintf(fpsTxt, sizeof(fpsTxt), "%.1f FPS", shownFps);
-        dl->AddText(boldFont, 21.0f, ImVec2(padX + 10.0f, padY + 26.0f), fpsColor(shownFps), fpsTxt);
+            float px = 1842.6f + std::sin(hw.timeSec * 0.22f) * 34.5f;
+            float py = -2194.2f + std::cos(hw.timeSec * 0.17f) * 28.0f;
+            float pz = 14.8f + std::sin(hw.timeSec * 0.11f) * 0.4f;
+            float hdg = std::fmod(247.4f + hw.timeSec * 4.5f, 360.0f);
+            if (hdg < 0.0f) hdg += 360.0f;
 
-        char statsLine1[160]{};
-        std::snprintf(statsLine1, sizeof(statsLine1),
-                      "%.2f ms  |  %s DX12  |  DrawCalls: %d  |  Frame #%llu",
-                      shownMs,
-                      hw.resLabel.empty() ? "1920x1080" : hw.resLabel.c_str(),
-                      4850 + static_cast<int>((rageFrameNum_ * 17ULL) % 640ULL),
-                      static_cast<unsigned long long>(rageFrameNum_));
-        dl->AddText(monoFont, 11.0f, ImVec2(padX + 112.0f, padY + 28.0f), cWhite, statsLine1);
+            char l1[160]{};
+            std::snprintf(l1, sizeof(l1), "POS: X %+.2f  Y %+.2f  Z %+.2f  |  HDG %05.1f deg  |  FOV 54.0",
+                          px, py, pz, hdg);
+            dl->AddText(monoFont, 10.4f * sc, ImVec2(c0.x + 8.0f, c0.y + 23.0f * sc), cWhite, l1);
 
-        char statsLine2[160]{};
-        std::string gpuShort = hw.gpuName.empty() ? "NVIDIA GeForce GTX 1050" : hw.gpuName;
-        if (gpuShort.size() > 20) gpuShort = gpuShort.substr(0, 18) + "..";
-        std::snprintf(statsLine2, sizeof(statsLine2),
-                      "GPU: %s %.0f%% (%.0fMB)  |  CPU: %.1f%%  |  RAM: %.1f/%.1fGB",
-                      gpuShort.c_str(), hw.gpuPct, hw.vramUsedMb, hw.cpuPct, hw.ramUsedGb, hw.ramTotalGb);
-        dl->AddText(monoFont, 10.5f, ImVec2(padX + 112.0f, padY + 44.0f), cDim, statsLine2);
+            char l2[160]{};
+            std::snprintf(l2, sizeof(l2), "ZONE: %s  |  Weather: CLEAR_HUMID (Acc: 0.14)",
+                          GetCurrentDistrictLabel());
+            dl->AddText(monoFont, 10.2f * sc, ImVec2(c0.x + 8.0f, c0.y + 40.0f * sc), cCyan, l2);
 
-        // Live Frametime Oscilloscope (uses authentic paced frame time when limiter is active!)
-        const float gx0 = padX + 10.0f;
-        const float gy0 = padY + 64.0f;
-        const float gw  = topW - 20.0f;
-        const float gh  = 38.0f;
-        dl->AddRectFilled(ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), col(0.0f, 0.0f, 0.0f, 0.92f), 2.0f);
-        dl->AddRect(ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), col(0.20f, 0.26f, 0.30f, 0.55f), 2.0f);
-        const float maxMsScale = (shownMs > 42.0) ? 90.0f : 55.0f;
-        float y60 = gy0 + gh - (16.67f / maxMsScale) * gh;
-        float y30 = gy0 + gh - (33.33f / maxMsScale) * gh;
-        dl->AddLine(ImVec2(gx0, y60), ImVec2(gx0 + gw, y60), col(0.26f, 0.94f, 0.54f, 0.25f), 1.0f);
-        dl->AddLine(ImVec2(gx0, y30), ImVec2(gx0 + gw, y30), col(0.98f, 0.78f, 0.24f, 0.25f), 1.0f);
+            const bool wantedPulse = ((rageFrameNum_ / 600ULL) % 5ULL) == 4ULL;
+            char l3[160]{};
+            std::snprintf(l3, sizeof(l3), "WANTED: %s | ClothingID: 0x4A1F (%s) | FaceRec: %d%% | Plate: %s",
+                          wantedPulse ? "1* SEARCH" : "0* CLEAR",
+                          wantedPulse ? "FLAGGED" : "UNKNOWN",
+                          wantedPulse ? 42 : 0,
+                          wantedPulse ? "BOLO" : "CLEAN");
+            dl->AddText(monoFont, 10.2f * sc, ImVec2(c0.x + 8.0f, c0.y + 57.0f * sc),
+                        wantedPulse ? cAmber : cGreen, l3);
 
-        for (int i = 1; i < kFtSamples; ++i) {
-            int i0 = (ftHead_ + i - 1) % kFtSamples;
-            int i1 = (ftHead_ + i) % kFtSamples;
-            float x0 = gx0 + (static_cast<float>(i - 1) / static_cast<float>(kFtSamples - 1)) * gw;
-            float x1 = gx0 + (static_cast<float>(i)     / static_cast<float>(kFtSamples - 1)) * gw;
-            float v0 = std::clamp(ftHistory_[i0], 3.0f, maxMsScale);
-            float v1 = std::clamp(ftHistory_[i1], 3.0f, maxMsScale);
-            float py0 = gy0 + gh - (v0 / maxMsScale) * gh;
-            float py1 = gy0 + gh - (v1 / maxMsScale) * gh;
-            dl->AddLine(ImVec2(x0, py0), ImVec2(x1, py1), fpsColor(shownFps), 1.4f);
+            leftY += boxH + 7.0f;
         }
 
-        // Bottom engine subsystem summary row inside top card
-        char poolRow[180]{};
-        std::snprintf(poolRow, sizeof(poolRow),
-                      "TexPool: 3294/4096MB  |  Peds: %d  |  Veh: %d  |  Sector: %s  |  RTGI: ON",
-                      118 + static_cast<int>((rageFrameNum_ / 41ULL) % 24ULL),
-                      76 + static_cast<int>((rageFrameNum_ / 29ULL) % 19ULL),
-                      GetCurrentSectorName());
-        dl->AddText(monoFont, 10.5f, ImVec2(padX + 10.0f, padY + 108.0f), cCyan, poolRow);
+        // =====================================================================
+        // MODULE 4: RAGE 9 ENGINE POOLS & RPF9 STREAMING PROFILER
+        // =====================================================================
+        if (cfg.devShowRagePools && leftY + 98.0f * sc < vpY + vpH - 40.0f) {
+            const float boxH = 104.0f * sc;
+            ImVec2 r0(vpX + pad, leftY);
+            ImVec2 r1(r0.x + leftColW, r0.y + boxH);
+            dl->AddRectFilled(r0, r1, cTermBg, 4.0f);
+            dl->AddRect(r0, r1, cBorderDm, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(r0.x + 1.0f, r0.y + 1.0f), ImVec2(r1.x - 1.0f, r0.y + 18.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
+            dl->AddText(boldFont, 10.2f * sc, ImVec2(r0.x + 8.0f, r0.y + 3.0f * sc), cPurple,
+                        "RAGE9::POOLS  //  RPF9 & scrThread HEAP MONITOR");
+
+            struct PoolMetric { const char* name; int used; int maxVal; ImU32 barCol; };
+            const int pedU = 114 + static_cast<int>((rageFrameNum_ / 31ULL) % 34ULL);
+            const int vehU = 74  + static_cast<int>((rageFrameNum_ / 23ULL) % 26ULL);
+            const int scrU = 42  + static_cast<int>((rageFrameNum_ / 71ULL) % 11ULL);
+            const int texU = std::clamp(static_cast<int>(hw.vramUsedMb > 200.0f ? hw.vramUsedMb : 3180.0f), 800, 3980);
+            PoolMetric pools[4] = {
+                { "CPed / CVehicle", pedU + vehU, 512,  cGreen  },
+                { "RPF9 StreamHeap", 2840 + static_cast<int>((rageFrameNum_ / 19ULL) % 320ULL), 4096, cCyan   },
+                { "TTPF TexturePool",texU,        4096, cAmber  },
+                { "scrThread Fibers",scrU,        128,  cPurple }
+            };
+            float py = r0.y + 23.0f * sc;
+            for (const auto& pm : pools) {
+                float frac = std::clamp(static_cast<float>(pm.used) / static_cast<float>(pm.maxVal), 0.0f, 1.0f);
+                char pTxt[64]{};
+                std::snprintf(pTxt, sizeof(pTxt), "%-16s %4d/%4d", pm.name, pm.used, pm.maxVal);
+                dl->AddText(monoFont, 10.0f * sc, ImVec2(r0.x + 8.0f, py), cWhite, pTxt);
+                float bx0 = r0.x + 196.0f * sc;
+                float bx1 = r1.x - 10.0f;
+                if (bx1 > bx0 + 30.0f) {
+                    dl->AddRectFilled(ImVec2(bx0, py + 2.0f), ImVec2(bx1, py + 11.0f * sc), col(0.06f, 0.08f, 0.12f, 0.90f), 2.0f);
+                    dl->AddRectFilled(ImVec2(bx0, py + 2.0f), ImVec2(bx0 + (bx1 - bx0) * frac, py + 11.0f * sc), pm.barCol, 2.0f);
+                }
+                py += 19.0f * sc;
+            }
+            leftY += boxH + 7.0f;
+        }
 
         // =====================================================================
-        // JET-BLACK RAPID-FIRE GTA VI / RAGE 9 ENGINE DEV CONSOLE (BOTTOM/BG)
-        // Positioned neatly so it avoids covering the bottom-left minimap when wide,
-        // or spans cleanly across the lower-right / lower terminal band!
+        // RIGHT COLUMN: AUTHENTIC ROCKSTAR GTA 6 "AI DEBUG" + WORLD EVENTS + RAG
         // =====================================================================
-        if (vpH >= 320.0f) {
-            const float consH = std::clamp(vpH * 0.34f, 150.0f, 270.0f);
-            // Leave room for GTA's bottom-left minimap (~245px) on wide screens so gameplay stays playable!
-            const float leftClear = (vpW >= 960.0f) ? 256.0f : 12.0f;
-            const float cx0 = vpX + leftClear;
-            const float cy0 = vpY + vpH - consH - 10.0f;
-            const float cw  = vpW - leftClear - 12.0f;
+        const float rightColW = std::min(338.0f * sc, vpW * 0.36f);
+        const float rightX    = vpX + vpW - rightColW - pad;
+
+        // MODULE 5: AUTHENTIC ROCKSTAR GTA 6 "AI DEBUG" SUBSYSTEM INSPECTOR
+        if (cfg.devShowAiDebug && vpW >= 680.0f) {
+            static const char* kAiModules[] = {
+                "AIBehaviour",
+                "AIMemory / Blackboard",
+                "BTree (AiMultithreading)",
+                "Combat Director",
+                "CoverBlackboard",
+                "AwarenessComponent",
+                "EOIPerception / FOV",
+                "EmotionalLocoRequests",
+                "DynamicMapScenes",
+                "EventScriptQueue",
+                "PrioritizedClipSetStreaming",
+                "WeaponControlGraph_Upperbody",
+                "WeatherAccumulationInfo"
+            };
+            const int showRows = 9;
+            const float rowH = 14.5f * sc;
+            const float boxH = 24.0f * sc + showRows * rowH + 22.0f * sc;
+            ImVec2 a0(rightX, rightY);
+            ImVec2 a1(rightX + rightColW, rightY + boxH);
+            dl->AddRectFilled(a0, a1, cTermBg, 4.0f);
+            dl->AddRect(a0, a1, cBorder, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(a0.x + 1.0f, a0.y + 1.0f), ImVec2(a1.x - 1.0f, a0.y + 20.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
+            dl->AddText(boldFont, 10.6f * sc, ImVec2(a0.x + 8.0f, a0.y + 3.5f * sc), cAccent,
+                        "ROCKSTAR::AI DEBUG  [LIVE SUBSYSTEMS]");
+
+            const int startIdx = static_cast<int>((rageFrameNum_ / 180ULL) % 5ULL);
+            float ay = a0.y + 24.0f * sc;
+            for (int i = 0; i < showRows; ++i) {
+                int idx = (startIdx + i) % 13;
+                float msTick = 0.08f + static_cast<float>((idx * 7 + (rageFrameNum_ / 13ULL)) % 24ULL) * 0.025f;
+                bool busy = (msTick > 0.52f);
+                dl->AddCircleFilled(ImVec2(a0.x + 12.0f, ay + 5.5f * sc), 2.8f * sc, busy ? cAmber : cGreen, 8);
+                dl->AddText(monoFont, 10.2f * sc, ImVec2(a0.x + 21.0f, ay), cWhite, kAiModules[idx]);
+                char msBuf[24]{};
+                std::snprintf(msBuf, sizeof(msBuf), "%.2fms", msTick);
+                ImVec2 msSz = monoFont ? monoFont->CalcTextSizeA(10.0f * sc, 999.0f, 0.0f, msBuf) : ImGui::CalcTextSize(msBuf);
+                dl->AddText(monoFont, 10.0f * sc, ImVec2(a1.x - msSz.x - 8.0f, ay), busy ? cAmber : cDim, msBuf);
+                ay += rowH;
+            }
+            dl->AddLine(ImVec2(a0.x + 6.0f, a1.y - 19.0f * sc), ImVec2(a1.x - 6.0f, a1.y - 19.0f * sc), cBorderDm, 1.0f);
+            char aiFoot[96]{};
+            std::snprintf(aiFoot, sizeof(aiFoot), "ActivePeds: %d | CombatSlots: 4/12 | NavMesh: OK",
+                          118 + static_cast<int>((rageFrameNum_ / 41ULL) % 24ULL));
+            dl->AddText(monoFont, 9.8f * sc, ImVec2(a0.x + 8.0f, a1.y - 15.0f * sc), cPurple, aiFoot);
+
+            rightY += boxH + 7.0f;
+        }
+
+        // MODULE 6: AUTHENTIC ROCKSTAR GTA 6 WORLD EVENT RULE EVALUATOR (Passing / NotPassing)
+        if (cfg.devShowWorldEvents && vpW >= 680.0f && rightY + 115.0f * sc < vpY + vpH - 40.0f) {
+            struct EventRule { const char* name; bool passing; };
+            const bool isLucia = ((rageFrameNum_ / 480ULL) % 2ULL) == 0ULL;
+            const bool inVeh   = ((rageFrameNum_ / 310ULL) % 3ULL) == 1ULL;
+            const bool wanted  = ((rageFrameNum_ / 600ULL) % 5ULL) == 4ULL;
+            EventRule rules[6] = {
+                { isLucia ? "isPlayableCharacter (PlayerLucia)" : "isPlayableCharacter (PlayerJason)", true },
+                { "isWantedRule (HeatLevel == 0)",          !wanted },
+                { "isInDistrict (Leonida_ActiveCell)",       true   },
+                { "canTriggerDynamicMapScene",               true   },
+                { "isClipSetStreamed (Prioritized)",         true   },
+                { "isPlayerInVehicle (TransportAnim)",       inVeh  }
+            };
+            const float rowH = 14.5f * sc;
+            const float boxH = 24.0f * sc + 6 * rowH + 6.0f * sc;
+            ImVec2 w0(rightX, rightY);
+            ImVec2 w1(rightX + rightColW, rightY + boxH);
+            dl->AddRectFilled(w0, w1, cTermBg, 4.0f);
+            dl->AddRect(w0, w1, cBorderDm, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(w0.x + 1.0f, w0.y + 1.0f), ImVec2(w1.x - 1.0f, w0.y + 20.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
+            dl->AddText(boldFont, 10.4f * sc, ImVec2(w0.x + 8.0f, w0.y + 3.5f * sc), cAmber,
+                        "WORLD EVENT RULE EVALUATOR");
+
+            float wy = w0.y + 24.0f * sc;
+            for (const auto& rl : rules) {
+                dl->AddText(monoFont, 10.0f * sc, ImVec2(w0.x + 8.0f, wy), cWhite, rl.name);
+                const char* stLbl = rl.passing ? "Passing" : "NotPassing";
+                ImVec2 stSz = monoFont ? monoFont->CalcTextSizeA(10.0f * sc, 999.0f, 0.0f, stLbl) : ImGui::CalcTextSize(stLbl);
+                dl->AddText(monoFont, 10.0f * sc, ImVec2(w1.x - stSz.x - 8.0f, wy), rl.passing ? cGreen : cRed, stLbl);
+                wy += rowH;
+            }
+            rightY += boxH + 7.0f;
+        }
+
+        // MODULE 7: ROCKSTAR RAG BANK (-rag) & LIVE DUALSENSE INPUT TELEMETRY
+        if (cfg.devShowRagInput && vpW >= 680.0f && rightY + 78.0f * sc < vpY + vpH - 40.0f) {
+            const float boxH = 74.0f * sc;
+            ImVec2 g0(rightX, rightY);
+            ImVec2 g1(rightX + rightColW, rightY + boxH);
+            dl->AddRectFilled(g0, g1, cTermBg, 4.0f);
+            dl->AddRect(g0, g1, cBorderDm, 4.0f, 0, 1.0f);
+            dl->AddRectFilled(ImVec2(g0.x + 1.0f, g0.y + 1.0f), ImVec2(g1.x - 1.0f, g0.y + 18.0f * sc),
+                              cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
+            dl->AddText(boldFont, 10.2f * sc, ImVec2(g0.x + 8.0f, g0.y + 3.0f * sc), cCyan,
+                        "RAG BANK (-rag)  //  LIVE INPUT VECTOR");
+
+            char r1[128]{};
+            std::snprintf(r1, sizeof(r1), "L-Stick (%+5.2f,%+5.2f) | R-Stick (%+5.2f,%+5.2f)",
+                          pad.lx, pad.ly, pad.rx, pad.ry);
+            dl->AddText(monoFont, 10.0f * sc, ImVec2(g0.x + 8.0f, g0.y + 23.0f * sc), cWhite, r1);
+
+            char r2[128]{};
+            std::snprintf(r2, sizeof(r2), "L2: %3.0f%%  R2: %3.0f%%  |  MouseLock: %s  |  ViGEm: %s",
+                          pad.l2 * 100.0f, pad.r2 * 100.0f,
+                          pad.mouseLocked ? "ON" : "OFF",
+                          pad.vigemInstalled ? "DS4" : "BRIDGE");
+            dl->AddText(monoFont, 10.0f * sc, ImVec2(g0.x + 8.0f, g0.y + 40.0f * sc), cGreen, r2);
+
+            dl->AddText(monoFont, 9.8f * sc, ImVec2(g0.x + 8.0f, g0.y + 56.0f * sc), cDim,
+                        "RAG: TimeScale 1.00 | GodMode OFF | FreeCam OFF");
+            rightY += boxH + 7.0f;
+        }
+
+        // =====================================================================
+        // MODULE 8 (DEFAULT ON!): PRESERVED JET-BLACK RAGE 9 LIVE CONSOLE LOG
+        // Stays active by default unless explicitly closed in Dev Overlay customization!
+        // =====================================================================
+        if (cfg.devShowConsoleLog && vpH >= 220.0f) {
+            const int   visLines = std::clamp(cfg.devConsoleLines, 4, 24);
+            const float lineH    = 14.0f * sc;
+            const float hdrH     = 21.0f * sc;
+            const float maxConsH = std::max(96.0f, vpH * 0.48f);
+            const float consH    = std::min(maxConsH, hdrH + visLines * lineH + 10.0f);
+
+            float cx0 = vpX + pad;
+            float cy0 = vpY + vpH - consH - pad;
+            float cw  = std::min(760.0f * sc, vpW - pad * 2.0f);
+
+            switch (std::clamp(cfg.devConsoleDock, 0, 4)) {
+                case 0: // Bottom-Left (avoids overlapping right AI panels)
+                    cx0 = vpX + pad;
+                    cw  = (vpW >= 1040.0f) ? std::min(vpW - rightColW - pad * 3.0f, 760.0f * sc) : (vpW - pad * 2.0f);
+                    cy0 = vpY + vpH - consH - pad;
+                    break;
+                case 1: // Top-Left (below Perf/Coords stack)
+                    cx0 = vpX + pad;
+                    cw  = std::min(680.0f * sc, vpW - pad * 2.0f);
+                    cy0 = std::min(leftY, vpY + vpH - consH - pad);
+                    break;
+                case 2: // Bottom-Right
+                    cw  = std::min(680.0f * sc, vpW - pad * 2.0f);
+                    cx0 = vpX + vpW - cw - pad;
+                    cy0 = vpY + vpH - consH - pad;
+                    break;
+                case 3: // Top-Right (below AI/Events stack)
+                    cw  = std::min(620.0f * sc, vpW - pad * 2.0f);
+                    cx0 = vpX + vpW - cw - pad;
+                    cy0 = std::min(rightY, vpY + vpH - consH - pad);
+                    break;
+                case 4: // Bottom-Full-Width Terminal
+                default:
+                    cx0 = vpX + pad;
+                    cw  = vpW - pad * 2.0f;
+                    cy0 = vpY + vpH - consH - pad;
+                    break;
+            }
 
             if (cfg.devConsoleBg) {
-                dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx0 + cw, cy0 + consH), cTermBg, 4.0f);
+                dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx0 + cw, cy0 + consH),
+                                  col(0.004f, 0.005f, 0.008f, 0.94f), 4.0f);
                 dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx0 + cw, cy0 + consH), cBorder, 4.0f, 0, 1.0f);
             }
-            dl->AddRectFilled(ImVec2(cx0 + 1.0f, cy0 + 1.0f), ImVec2(cx0 + cw - 1.0f, cy0 + 21.0f),
+            dl->AddRectFilled(ImVec2(cx0 + 1.0f, cy0 + 1.0f), ImVec2(cx0 + cw - 1.0f, cy0 + hdrH),
                               cTermBgDk, 3.0f, ImDrawFlags_RoundCornersTop);
-            dl->AddLine(ImVec2(cx0, cy0 + 21.0f), ImVec2(cx0 + cw, cy0 + 21.0f), cBorder, 1.0f);
+            dl->AddLine(ImVec2(cx0, cy0 + hdrH), ImVec2(cx0 + cw, cy0 + hdrH), cBorderDm, 1.0f);
 
-            char conHdr[192]{};
+            static const char* kFilterNames[5] = { "ALL", "RAGE/DX12", "AI/BTREE", "STREAM/WORLD", "WARN/ASSERT" };
+            char conHdr[220]{};
             std::snprintf(conHdr, sizeof(conHdr),
-                          "RAGE9::CONSOLE [americas_win64_dx12_dev.exe]  --  LIVE ENGINE TRACE  (%llu lines)  [F10 Hide]",
+                          "RAGE9::CONSOLE [%s]  //  %s%s  (%llu lines)  [F10 Hide | U Customize]",
+                          buildExe,
+                          kFilterNames[std::clamp(cfg.devConsoleFilter, 0, 4)],
+                          cfg.devConsolePaused ? " · PAUSED" : "",
                           static_cast<unsigned long long>(totalConsoleLines_));
-            dl->AddText(monoFont, 11.0f, ImVec2(cx0 + 8.0f, cy0 + 4.0f), cGreen, conHdr);
+            dl->AddText(monoFont, 10.6f * sc, ImVec2(cx0 + 8.0f, cy0 + 4.0f * sc), cGreen, conHdr);
 
-            // Clip strictly inside the black console box so long log lines never spill out!
-            dl->PushClipRect(ImVec2(cx0 + 4.0f, cy0 + 23.0f), ImVec2(cx0 + cw - 4.0f, cy0 + consH - 4.0f), true);
-            const float lineH = 14.5f;
-            const int maxLines = std::max(3, static_cast<int>((consH - 28.0f) / lineH));
-            const int total = static_cast<int>(consoleLines_.size());
+            std::vector<int> filteredIdx;
+            filteredIdx.reserve(consoleLines_.size());
+            const int flt = std::clamp(cfg.devConsoleFilter, 0, 4);
+            for (int i = 0; i < static_cast<int>(consoleLines_.size()); ++i) {
+                int lvl = consoleLines_[i].level;
+                bool keep = (flt == 0) ||
+                            (flt == 1 && (lvl == 2 || lvl == 0)) ||
+                            (flt == 2 && lvl == 3) ||
+                            (flt == 3 && (lvl == 1 || lvl == 0)) ||
+                            (flt == 4 && lvl == 4);
+                if (keep) filteredIdx.push_back(i);
+            }
+
+            dl->PushClipRect(ImVec2(cx0 + 4.0f, cy0 + hdrH + 2.0f), ImVec2(cx0 + cw - 4.0f, cy0 + consH - 4.0f), true);
+            const int maxLines = std::max(3, std::min(visLines, static_cast<int>((consH - hdrH - 6.0f) / lineH)));
+            const int total = static_cast<int>(filteredIdx.size());
             const int first = std::max(0, total - maxLines);
-            float ly = cy0 + 24.0f;
+            float ly = cy0 + hdrH + 4.0f;
             for (int i = first; i < total; ++i) {
-                dl->AddText(monoFont, 11.0f, ImVec2(cx0 + 8.0f, ly), levelColor(consoleLines_[i].level),
-                            consoleLines_[i].text.c_str());
+                const auto& entry = consoleLines_[filteredIdx[i]];
+                dl->AddText(monoFont, 10.8f * sc, ImVec2(cx0 + 8.0f, ly), levelColor(entry.level),
+                            entry.text.c_str());
                 ly += lineH;
             }
             dl->PopClipRect();
@@ -454,7 +715,7 @@ public:
             ImGui::TextColored(th.textPrimary,
                                cfg.pcPortShowcaseMode
                                    ? "GTA VI PC PORT  /  CONTROL CENTER  [U]"
-                                   : "VICEBOX X  /  REAL GTA 6 CONTROL CENTER  [U]");
+                                   : "AETHERIX  /  REAL GTA 6 CONTROL CENTER  [U]");
             ImGui::PopFont();
             ImGui::SameLine(modalW - 148.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.56f, 0.16f, 0.34f, 0.95f));
@@ -513,7 +774,7 @@ public:
                     changed |= RenderReshadeTab(cfg, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
-                if (ImGui::BeginTabItem("  Dev Log & PC Port  ")) {
+                if (ImGui::BeginTabItem("  Dev Overlay Studio  ")) {
                     changed |= RenderDevAndPortTab(cfg, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
@@ -899,7 +1160,7 @@ private:
 
         ImGui::PushFont(boldFont);
         ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.68f, 1.0f),
-                           "VICEBOX RESHADE FX  //  REAL-TIME HLSL POST-PROCESSING (~0.25 ms ON GTX 1050)");
+                           "AETHERIX RESHADE FX  //  REAL-TIME HLSL POST-PROCESSING (~0.25 ms ON GTX 1050)");
         ImGui::PopFont();
 
         if (ImGui::Checkbox("Enable ReShade Post-Processing Master Toggle", &cfg.reshadeEnabled)) changed = true;
@@ -974,42 +1235,161 @@ private:
     }
 
     // =========================================================================
-    // TAB 4: IN-WINDOW DEV OVERLAY + PC PORT SHOWCASE MODE (DISABLED BY DEFAULT)
+    // TAB 4: CUSTOMIZABLE ROCKSTAR GTA 6 / RAGE 9 DEV OVERLAY STUDIO + PORT
     // =========================================================================
     bool RenderDevAndPortTab(RealGta6OverlayConfig& cfg, ImFont* boldFont, ImFont* monoFont) {
         bool changed = false;
         ImGui::BeginChild("##dev_scroll", ImVec2(0, 0), false);
 
         ImGui::PushFont(boldFont);
-        ImGui::TextColored(ImVec4(0.26f, 0.94f, 0.54f, 1.0f), "IN-WINDOW RAGE 9 / GTA VI LIVE DEV LOG CONSOLE (NEVER FULLSCREEN!)");
+        ImGui::TextColored(ImVec4(0.24f, 0.94f, 0.56f, 1.0f),
+                           "ROCKSTAR GTA 6 / RAGE 9 DEVELOPER OVERLAY STUDIO  [F10]");
         ImGui::PopFont();
-        ImGui::TextWrapped("Renders an authentic black RAGE 9 / GTA VI developer console & DX12 runtime profiler "
-                           "strictly INSIDE the ViceBox X viewport, streaming live engine/asset/render/AI logs. "
-                           "Matches active FPS naturally without ever showing limiter labels. Hotkey: [F10].");
+        ImGui::TextWrapped("Modeled on authentic Rockstar Americas_1 / BankRelease / RAG developer builds. "
+                           "Toggle any individual widget below — the jet-black RAGE 9 live console stays ON "
+                           "by default unless you close it here.");
         ImGui::Spacing();
 
-        if (ImGui::Checkbox("Enable In-Window GTA VI Dev Log Console  [F10]", &cfg.inWindowDevOverlay)) changed = true;
-        const char* styles[3] = {
-            "Full Black Dev Console + Engine Profiler (Default)",
-            "Full-Window Translucent Black Console Backdrop",
-            "Compact Engine Bar + Mini Scrolling Console"
+        // Master Controls Row
+        if (ImGui::Checkbox("Enable In-Window Dev Overlay  [F10]", &cfg.inWindowDevOverlay)) changed = true;
+        ImGui::SameLine(330.0f);
+        if (ImGui::Checkbox("Live Preview on Dashboard (Test Without PS5)", &cfg.devPreviewOnDashboard)) {
+            if (cfg.devPreviewOnDashboard && !cfg.inWindowDevOverlay) cfg.inWindowDevOverlay = true;
+            changed = true;
+        }
+        ImGui::Spacing();
+
+        // 1-Click Authentic Rockstar Presets
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.32f, 0.86f, 1.0f, 1.0f), "1. AUTHENTIC ROCKSTAR PRESETS");
+        ImGui::PopFont();
+        static const char* kPresets[5] = {
+            "Full DevKit (Default)",
+            "Americas_1 Build",
+            "Jet-Black Console",
+            "RAG Engine Profiler",
+            "Minimal FPS (No Console)"
         };
-        if (ImGui::Combo("Dev Console Layout", &cfg.devOverlayStyle, styles, 3)) changed = true;
-        if (ImGui::Checkbox("Jet-Black Console Background Layer", &cfg.devConsoleBg)) changed = true;
-        if (ImGui::SliderFloat("Console Opacity", &cfg.devOverlayOpacity, 0.35f, 1.00f, "%.0f%%")) changed = true;
-        if (ImGui::SliderFloat("Log Spam Speed (Lines/Sec)", &cfg.devConsoleSpeed, 6.0f, 60.0f, "%.0f lines/s")) changed = true;
+        for (int i = 0; i < 5; ++i) {
+            if (i > 0) ImGui::SameLine();
+            bool sel = (cfg.devPreset == i);
+            ImGui::PushStyleColor(ImGuiCol_Button, sel ? ImVec4(0.18f, 0.48f, 0.84f, 1.0f) : ImVec4(0.10f, 0.12f, 0.22f, 0.95f));
+            char pid[64];
+            std::snprintf(pid, sizeof(pid), "%s##devp_%d", kPresets[i], i);
+            if (ImGui::Button(pid, ImVec2(0.0f, 28.0f))) {
+                cfg.ApplyDevOverlayPreset(i);
+                cfg.inWindowDevOverlay = true;
+                changed = true;
+            }
+            ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // 8 Individual Modular Rockstar Widgets (2-Column Grid)
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.24f, 1.0f), "2. MODULAR DEV HUD WIDGETS (MIX & MATCH)");
+        ImGui::PopFont();
+
+        auto modCheck = [&](const char* lbl, bool& flag) {
+            if (ImGui::Checkbox(lbl, &flag)) {
+                cfg.devPreset = 5; // Custom
+                changed = true;
+            }
+        };
+
+        ImGui::Columns(2, "##dev_mod_cols", false);
+        modCheck("Jet-Black RAGE 9 Live Console Log  [DEFAULT ON]", cfg.devShowConsoleLog);
+        modCheck("Rockstar Build Watermark & Blocked Popups (N)",   cfg.devShowBuildStamp);
+        modCheck("Live FPS, Frametime Graph & GPU/FrameGen Strip",  cfg.devShowPerfStrip);
+        modCheck("Leonida XYZ Coords & Wanted Recognition Debug",   cfg.devShowCoordsWanted);
+        ImGui::NextColumn();
+        modCheck("Rockstar AI DEBUG Subsystem Inspector",           cfg.devShowAiDebug);
+        modCheck("World Event Rule Evaluator (Passing/NotPassing)", cfg.devShowWorldEvents);
+        modCheck("RAGE 9 Memory Pools (CPed / RPF9 / TTPF / scr)",  cfg.devShowRagePools);
+        modCheck("RAG Bank Flags (-rag) & Live DualSense Input",    cfg.devShowRagInput);
+        ImGui::Columns(1);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Jet-Black Console Customizer
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.24f, 0.94f, 0.56f, 1.0f), "3. JET-BLACK RAGE 9 CONSOLE CUSTOMIZATION");
+        ImGui::PopFont();
+        ImGui::BeginDisabled(!cfg.devShowConsoleLog);
+        static const char* kDocks[5] = {
+            "Bottom-Left (Classic)", "Top-Left", "Bottom-Right", "Top-Right", "Bottom Full-Width Terminal"
+        };
+        if (ImGui::Combo("Console Dock Position", &cfg.devConsoleDock, kDocks, 5)) changed = true;
+        static const char* kFilters[5] = {
+            "All Subsystems", "RAGE / DX12 / PSO", "AI DEBUG / BTree / Euphoria", "World / RPF9 Streaming", "Warnings & Asserts Only"
+        };
+        if (ImGui::Combo("Console Log Channel Filter", &cfg.devConsoleFilter, kFilters, 5)) changed = true;
+        if (ImGui::SliderInt("Visible Console Lines", &cfg.devConsoleLines, 4, 24, "%d lines")) changed = true;
+        if (ImGui::SliderFloat("Console Stream Speed", &cfg.devConsoleSpeed, 4.0f, 60.0f, "%.0f lines/s")) changed = true;
+        if (ImGui::Checkbox("Pure Jet-Black Console Backdrop", &cfg.devConsoleBg)) changed = true;
+        ImGui::SameLine(280.0f);
+        if (ImGui::Checkbox("Pause Console Scroll", &cfg.devConsolePaused)) changed = true;
+        ImGui::SameLine(460.0f);
+        if (ImGui::Button("Clear Console", ImVec2(115.0f, 24.0f))) {
+            ClearConsole();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Inject Assert", ImVec2(115.0f, 24.0f))) {
+            InjectCustomConsoleLine("[ASSERT][RAG::BANK] Blocked Popup #14: CWorldEventRule('isWantedRule') verified OK", 4);
+        }
+        ImGui::EndDisabled();
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Visual Styling & Build Flavor
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.74f, 0.64f, 1.0f, 1.0f), "4. HUD THEME, SCALE & BUILD FLAVOR");
+        ImGui::PopFont();
+        static const char* kAccents[5] = {
+            "Rockstar Cyan (Default)", "RAGE Matrix Green", "BankRelease Amber", "Leonida Vice Pink", "Match Active Aetherix Theme"
+        };
+        if (ImGui::Combo("Overlay Accent Theme", &cfg.devAccentPalette, kAccents, 5)) changed = true;
+        static const char* kFlavors[4] = {
+            "game_win64_bankrelease.exe  (Authentic Rockstar Dev)",
+            "game_win64_debug.exe  (Full Symbol Debug)",
+            "game_win64_beta.exe  (QA Beta Build)",
+            "GTA6_Win64_DX12.exe  (Retail PC Tag)"
+        };
+        if (ImGui::Combo("Build Watermark Flavor", &cfg.devBuildFlavor, kFlavors, 4)) changed = true;
+        if (ImGui::SliderFloat("HUD Text & Panel Scale", &cfg.devHudScale, 0.80f, 1.35f, "%.0f%%")) changed = true;
+        if (ImGui::SliderFloat("Overlay Opacity", &cfg.devOverlayOpacity, 0.35f, 1.00f, "%.0f%%")) changed = true;
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // Real GTA 6 Window Containment Selector (Always strictly INSIDE Aetherix!)
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.28f, 0.86f, 0.98f, 1.0f), "5. REAL GTA 6 IN-WINDOW CONTAINMENT ENGINE");
+        ImGui::PopFont();
+        static const char* kEmbedModes[2] = {
+            "Stealth GPU Compositor Inside Aetherix (Default — Enables FrameGen, ReShade, Dev HUD & Recorder)",
+            "Direct Win32 SetParent Child Embed Inside Aetherix (Zero Capture Overhead — Native Child HWND)"
+        };
+        if (ImGui::Combo("Containment Mode", &cfg.realGta6EmbedMode, kEmbedModes, 2)) changed = true;
+        ImGui::TextDisabled("Applies cleanly on next connect (or automatically falls back to Direct Child Embed if WGC is unavailable).");
 
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
         ImGui::PushFont(boldFont);
-        ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.68f, 1.0f), "PC PORT SHOWCASE MODE (HIDE PS5 / REMOTE PLAY LABELS)");
+        ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.68f, 1.0f), "6. PC PORT SHOWCASE MODE (HIDE PS5 / REMOTE PLAY LABELS)");
         ImGui::PopFont();
         ImGui::TextWrapped("Disabled by default. When enabled, hides PS5 / Remote Play / Chiaki labels across the "
                            "in-window HUD, header bar, and Real GTA 6 dashboard so your showcase & recordings present "
                            "a clean native Grand Theft Auto VI PC Port (RAGE 9 DX12) experience.");
-        ImGui::Spacing();
         if (ImGui::Checkbox("Enable PC Port Showcase Mode (Hide PS5 Branding)  [OFF by default]", &cfg.pcPortShowcaseMode)) {
             changed = true;
         }
@@ -1041,7 +1421,7 @@ private:
         ImGui::TextColored(ImVec4(1.0f, 0.28f, 0.34f, 1.0f),
                            "BUILT-IN HARDWARE H.264 MP4 RECORDER  //  DUALSENSE MICROPHONE SUPPORT");
         ImGui::PopFont();
-        ImGui::TextWrapped("Records directly from ViceBox X's GPU compositor (including 60 FPS Frame Gen + ReShade FX) "
+        ImGui::TextWrapped("Records directly from Aetherix's GPU compositor (including 60 FPS Frame Gen + ReShade FX) "
                            "using Windows Media Foundation hardware H.264 encoding + WASAPI Game Audio + DualSense Mic.");
         ImGui::Spacing();
 
@@ -1077,7 +1457,7 @@ private:
             ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f),
                                "Last Saved (%.1f MB): %s", st.fileSizeMb, st.lastSavedPath.c_str());
         } else {
-            ImGui::TextDisabled("Recordings are saved as H.264 + AAC MP4 in Documents\\ViceBox X Recordings\\");
+            ImGui::TextDisabled("Recordings are saved as H.264 + AAC MP4 in Documents\\Aetherix Recordings\\");
         }
         if (!st.lastError.empty()) {
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "Error: %s", st.lastError.c_str());
@@ -1173,19 +1553,34 @@ private:
         return kSectors[(rageFrameNum_ / 360ULL) % 8ULL];
     }
 
+    const char* GetCurrentDistrictLabel() const {
+        static const char* kDistricts[] = {
+            "Vice Beach · Ocean Drive",
+            "Port Gellhorn · Freight Docks",
+            "Leonida Keys · Dalton Island",
+            "Grassrivers · Wetlands",
+            "Redlands · Crosstown I-97",
+            "Tequesta Retreat · Gloriana Key",
+            "Starfish Island · Vice Bay",
+            "Wynwood Arts · North Strip"
+        };
+        return kDistricts[(rageFrameNum_ / 360ULL) % 8ULL];
+    }
+
     void AdvanceDevConsole(double dtSec, float linesPerSec, double shownFps, double shownMs,
                            const OverlayTelemetryInput& hw) {
         ++rageFrameNum_;
         if (consoleLines_.empty()) {
-            // Seed initial authentic RAGE 9 boot/runtime trace so console looks active immediately
-            consoleLines_.push_back({ "[00:00:00.014][RAGE::CORE] americas_win64_dx12_dev.exe (CL#29481042) initialized | D3D12 FL12_2", 2 });
-            consoleLines_.push_back({ "[00:00:00.048][DX12::PSO] Loaded 18,412 pipeline states from shader_cache_r9.bin (112ms)", 2 });
-            consoleLines_.push_back({ "[00:00:00.091][WORLD::LEONIDA] Mounted common.rpf, x64_leonida_hi.rpf, x64_vicecity_01..14.rpf", 1 });
-            consoleLines_.push_back({ "[00:00:00.142][SCRIPT::AMERICAS] Main thread active | MissionMgr=FREEROAM_LEONIDA | Build=DEV_TRACE", 0 });
-            totalConsoleLines_ = 4;
+            // Seed initial authentic Rockstar Americas_1 / RAGE 9 BankRelease trace
+            consoleLines_.push_back({ "[00:00:00.014][RAGE::CORE] game_win64_bankrelease.exe (CL#48291044 · Americas_1) | D3D12 SM6.6", 2 });
+            consoleLines_.push_back({ "[00:00:00.048][DX12::PSO] Loaded 24,812 pipeline states from shader_cache_r9.bin (98ms)", 2 });
+            consoleLines_.push_back({ "[00:00:00.091][RPF9::LEONIDA] Mounted common.rpf9, x64_leonida_hi.rpf9, vice_beach_01..14.rpf9", 1 });
+            consoleLines_.push_back({ "[00:00:00.128][AI::DEBUG] Registered BTree, Combat Director, CoverBlackboard, EOIPerception, DynamicMapScenes", 3 });
+            consoleLines_.push_back({ "[00:00:00.155][RAG::BANK] -rag connected | WorldEventEvaluator=ACTIVE | Blocked Popups (3)", 0 });
+            totalConsoleLines_ = 5;
         }
 
-        const float rate = std::clamp(linesPerSec, 6.0f, 60.0f);
+        const float rate = std::clamp(linesPerSec, 4.0f, 60.0f);
         consoleAccum_ += dtSec * static_cast<double>(rate);
         int emitCount = std::min(6, static_cast<int>(consoleAccum_));
         consoleAccum_ -= static_cast<double>(emitCount);
@@ -1267,9 +1662,14 @@ private:
                     break;
                 }
                 case 6: {
+                    static const char* kAiSubs[] = {
+                        "Combat Director", "CoverBlackboard", "EOIPerception",
+                        "EmotionalLocoRequests", "DynamicMapScenes", "WeaponControlGraph_Upperbody"
+                    };
                     std::snprintf(buf, sizeof(buf),
-                                  "[%02d:%02d:%02d.%03d][AI::PED] AmbientPeds=%u CrowdLOD0=%u NavTiles=52/64 | BehaviorTree=%.2fms",
-                                  hh, mm, ss, ms, 112u + ((r >> 9) % 44u), 24u + ((r >> 15) % 18u),
+                                  "[%02d:%02d:%02d.%03d][AI::DEBUG] %s | Peds=%u CrowdLOD0=%u BTree=%.2fms | SharedAwareness=OK",
+                                  hh, mm, ss, ms, kAiSubs[(r >> 4) % 6u],
+                                  112u + ((r >> 9) % 44u), 24u + ((r >> 15) % 18u),
                                   0.45f + static_cast<float>(r % 19u) * 0.04f);
                     lvl = 3;
                     break;
@@ -1311,8 +1711,8 @@ private:
                 case 11: {
                     const char* sc = kScripts[(r >> 5) % 8u];
                     std::snprintf(buf, sizeof(buf),
-                                  "[%02d:%02d:%02d.%03d][SCRIPT::AMERICAS] Tick '%s' (38 threads) | Sector=%s | Wanted=0",
-                                  hh, mm, ss, ms, sc, GetCurrentSectorName());
+                                  "[%02d:%02d:%02d.%03d][WORLD::EVENT] Rule '%s' -> Passing | Player=%s | District=%s | scrThreads=44",
+                                  hh, mm, ss, ms, sc, ((r >> 3) & 1u) ? "PlayerLucia" : "PlayerJason", GetCurrentSectorName());
                     lvl = 0;
                     break;
                 }

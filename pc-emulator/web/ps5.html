@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PlayStation 5 — ViceBox X Emulator</title>
+<title>PlayStation 5 — Aetherix Emulator</title>
 <style>
   /* ==================== EXACT khaledOghli/PS5_Online CORE STYLES + OFFICIAL PS5 SETTINGS ==================== */
   * { box-sizing: border-box; }
@@ -871,7 +871,7 @@
   <!-- Stage 1: Official Health & Safety Warning -->
   <div class="boot-stage active" id="bootStage1">
     <div class="boot-warning-text">See important health and safety warnings in the Settings menu.</div>
-    <div class="boot-warning-sub">PlayStation 5 Translation Layer · ViceBox X Hypervisor</div>
+    <div class="boot-warning-sub">PlayStation 5 Translation Layer · Aetherix Hypervisor</div>
   </div>
 
   <!-- Stage 2: Golden Particles + PlayStation Logo + Press PS Button -->
@@ -1068,7 +1068,7 @@
       thumb: '/vbx/img/gta5_thumb.jpg',
       hero: '/vbx/img/gta5_hero.jpg',
       logo: '/vbx/img/gta5_logo.png',
-      desc: 'Experience the interwoven lives of Michael, Franklin, and Trevor across Los Santos & Blaine County with ViceBox RAGE translation, Cheat Menu, DualSense controls, and real hardware HUD.',
+      desc: 'Experience the interwoven lives of Michael, Franklin, and Trevor across Los Santos & Blaine County with Aetherix RAGE translation, Cheat Menu, DualSense controls, and real hardware HUD.',
       trophy: { progress: '74%', earned: '58/78', gold: 3, silver: 14, bronze: 41 }
     },
     {
@@ -1599,7 +1599,7 @@
       playPs5Sfx('confirm');
       const hasCustom = appState.isFoxxyDev && appState.devGta6Enabled && !!appState.devGta6ExePath;
       if (hasCustom && appState.devFitAnyExe) {
-        showToast('Starting GTA VI Intro & Embedding .EXE inside ViceBox X...', '#F04A98');
+        showToast('Starting GTA VI Intro & Embedding .EXE inside Aetherix...', '#F04A98');
         setTimeout(() => { window.location.href = '/gta6/boot?mode=fitanyexe&vbx_from=ps5'; }, 280);
         return;
       }
@@ -1911,7 +1911,7 @@
     if (cat.id === 'guide') {
       pane.innerHTML = `
         <h2>Guide and Tips, Health and Safety</h2>
-        <div class="sub">ViceBox X PlayStation 5 Translation Layer — Important notices & DualSense / Xbox controls guide.</div>
+        <div class="sub">Aetherix PlayStation 5 Translation Layer — Important notices & DualSense / Xbox controls guide.</div>
         <div class="ps5-opt-row"><div><div class="lbl">Xbox-to-PS5 Port Notice</div><div class="desc">PS5 mode runs via the Xbox-to-PS5 compatibility port and may be slightly laggier than native Xbox mode. Enable Optimization Mode or Motion Blur under Screen and Video for smoother pacing.</div></div></div>
         <div class="ps5-opt-row"><div><div class="lbl">GTA V Default Controller Controls</div><div class="desc">L-Stick Move · R-Stick Camera · R2 Shoot/Gas · L2 Aim/Brake · R1 Cover/Handbrake · L1 Weapon Wheel · ✕ Sprint · □ Jump · ○ Reload · △ Enter/Exit Vehicle · L3+R3 Cheat Menu · PS Button Return Home</div></div></div>
         <div class="ps5-opt-row"><div><div class="lbl">In-Game Hotkeys</div><div class="desc">F2 = Cheat Menu · F3 = Real Hardware Debug HUD · F4 = Toggle Motion Blur · F9 = Return to PS5 Dashboard</div></div></div>
@@ -1934,7 +1934,7 @@
     } else if (cat.id === 'network') {
       pane.innerHTML = `
         <h2>Network</h2>
-        <div class="sub">Local ViceBox Hypervisor Bridge and GTA V streaming runtime connectivity.</div>
+        <div class="sub">Local Aetherix Hypervisor Bridge and GTA V streaming runtime connectivity.</div>
         <div class="ps5-opt-row"><div><div class="lbl">Connection Status</div><div class="desc">Connected via Local Hypervisor Bridge (${location.origin})</div></div><span style="color:#19db7a;font-weight:700;">ONLINE</span></div>
         <div class="ps5-opt-row"><div><div class="lbl">Cross-Origin Isolation (SharedArrayBuffer)</div><div class="desc">COOP / COEP enabled for multi-threaded WebAssembly RAGE engine</div></div><span style="color:#38bdf8;font-weight:700;">${window.crossOriginIsolated ? 'ACTIVE' : 'ENABLED ON /play'}</span></div>
         <div class="ps5-opt-row"><div><div class="lbl">Test Internet &amp; Telemetry Connection</div><div class="desc" id="netTestOut">Click to measure live local bridge response latency</div></div><button class="ps5-ctrl-btn primary" id="btnNetTest">Test Connection</button></div>
@@ -2003,9 +2003,9 @@
       pane.innerHTML = `
         <h2>System</h2>
         <div class="sub">Console information, clock format, and firmware controls.</div>
-        <div class="ps5-opt-row"><div><div class="lbl">Console Name</div><div class="desc">ViceBox PS5 Translation Unit (CFI-2000 Port)</div></div><span>PS5-VICEBOX</span></div>
+        <div class="ps5-opt-row"><div><div class="lbl">Console Name</div><div class="desc">Aetherix PS5 Translation Unit (CFI-2000 Port)</div></div><span>PS5-AETHERIX</span></div>
         <div class="ps5-opt-row"><div><div class="lbl">System Software</div><div class="desc">Xbox-to-PS5 Translation Firmware 24.08-10.40.00</div></div><span style="color:#38bdf8;">UP TO DATE</span></div>
-        <div class="ps5-opt-row"><div><div class="lbl">Emulated Disc / Partition</div><div class="desc">Currently mounted game from ViceBox X Launcher</div></div><span style="color:#19db7a;font-weight:700;">${appState.emulatedGame.toUpperCase()}</span></div>
+        <div class="ps5-opt-row"><div><div class="lbl">Emulated Disc / Partition</div><div class="desc">Currently mounted game from Aetherix Launcher</div></div><span style="color:#19db7a;font-weight:700;">${appState.emulatedGame.toUpperCase()}</span></div>
         <div class="ps5-opt-row"><div><div class="lbl">24-Hour Clock Format</div><div class="desc">Display time in 24-hour format in top header</div></div>${mkSwitch('set-24h', appState.use24h)}</div>
         <div class="ps5-opt-row"><div><div class="lbl">Replay PS5 Boot Sequence</div><div class="desc">Shows the Health &amp; Safety screen and Golden Particle boot animation</div></div><button class="ps5-ctrl-btn" id="btnRebootPs5">Restart PS5</button></div>
       `;
@@ -2124,7 +2124,7 @@
       pane.querySelector('#set-cap-hud').onchange = (e) => pushConfig({ showDebugHud: e.target.checked });
     } else if (cat.id === 'jailbreak') {
       pane.innerHTML = `
-        <h2 style="color:#f8d454;">⚡ Jailbreak — ViceBox CFW Settings</h2>
+        <h2 style="color:#f8d454;">⚡ Jailbreak — Aetherix CFW Settings</h2>
         <div class="sub">Custom PlayStation 5 CFW tools: unlock PlayStation Plus badge, customize Account Name &amp; PFP, tweak emulator overrides, or switch directly to the Xbox DashX360 Emulator.</div>
         <div class="ps5-opt-row" style="background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);border-radius:10px;margin-bottom:10px;">
           <div>

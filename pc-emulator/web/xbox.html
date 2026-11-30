@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Xbox Dashboard (DashX360) — ViceBox X Emulator</title>
+<title>Xbox Dashboard (DashX360) — Aetherix Emulator</title>
 <style>
   /* ==================== AUTHENTIC ZivvoZ/dashx360 METRO + BLADES STYLES ==================== */
   :root {
@@ -707,7 +707,7 @@
       xboxSfx('ok');
       const hasCustom = state.isFoxxyDev && state.devGta6Enabled && !!state.devGta6ExePath;
       if (hasCustom && state.devFitAnyExe) {
-        showToast('Starting GTA VI Intro & Embedding .EXE inside ViceBox X...');
+        showToast('Starting GTA VI Intro & Embedding .EXE inside Aetherix...');
         setTimeout(() => { window.location.href = '/gta6/boot?mode=fitanyexe&vbx_from=xbox'; }, 280);
         return;
       }
@@ -899,7 +899,7 @@
           </div>
           <div style="background:var(--metro-panel);border:1px solid rgba(255,255,255,0.18);padding:24px;">
             <h3 style="margin:0 0 14px;font-weight:300;font-size:22px;">Xbox Live Activity</h3>
-            <div class="x-row"><div><div class="lbl">Current Session</div><div class="desc">ViceBox X Native Xbox Series X Hypervisor</div></div><span style="color:#4ade80;font-weight:700;">ONLINE</span></div>
+            <div class="x-row"><div><div class="lbl">Current Session</div><div class="desc">Aetherix Native Xbox Series X Hypervisor</div></div><span style="color:#4ade80;font-weight:700;">ONLINE</span></div>
             <div class="x-row"><div><div class="lbl">Mounted Disc</div><div class="desc">${mountedGame.name}</div></div><button class="x-btn" id="btnSocPlay">Play</button></div>
             <div class="x-row"><div><div class="lbl">Credits</div><div class="desc">Original project by zivvoz / DashX360 — inspired by Microsoft's Xbox 360 Dashboard interfaces.</div></div></div>
           </div>

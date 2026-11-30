@@ -1089,7 +1089,7 @@ private:
 
     void SendOfflineHtml(SOCKET client, const std::string& reason) {
         std::string page =
-            "<!DOCTYPE html><html><head><meta charset='utf-8'><title>ViceBox X — GTA V Offline</title>"
+            "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Aetherix — GTA V Offline</title>"
             "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
             "background:#0a0f18;color:#f1f5f9;font-family:'Segoe UI',sans-serif;}"
             ".card{max-width:480px;padding:30px;background:#111827;border:1px solid #334155;border-radius:16px;text-align:center;}"

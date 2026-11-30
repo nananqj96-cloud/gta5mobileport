@@ -417,7 +417,7 @@ private:
 
     void RenderStep1Chiaki(const std::function<void(const std::string&)>& onLog) {
         ImGui::TextWrapped(
-            "Real GTA 6 streams your actual PS5 screen directly inside the ViceBox X window using the "
+            "Real GTA 6 streams your actual PS5 screen strictly inside the Aetherix window using the "
             "official unmodified open-source chiaki-ng v1.10.1 engine (OpenGL in-window mode — zero fake intro, zero fake UI).");
         ImGui::Spacing();
         ImGui::BulletText("PS5 Checklist: Make sure Settings > System > Remote Play > Enable Remote Play is ON.");
@@ -508,7 +508,7 @@ private:
     void RenderStep3AccountId() {
         ImGui::TextWrapped(
             "Sony Remote Play pairing requires your 8-byte Base64 PSN Account ID (e.g. 'AbCdEfGhIjK='). "
-            "This is NOT your PSN password — ViceBox X never asks for or stores your PlayStation password.");
+            "This is NOT your PSN password — Aetherix never asks for or stores your PlayStation password.");
         ImGui::Spacing();
 
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.84f, 1.0f));

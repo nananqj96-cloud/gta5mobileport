@@ -27,7 +27,7 @@ if exist "third_party\webview2\WebView2.h" (
     )
 )
 
-echo [2/3] Compiling Dear ImGui + ViceBox X (C++17 /MT /O2)...
+echo [2/3] Compiling Dear ImGui + Aetherix v6.0 (C++17 /MT /O2)...
 cl /nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W3 /DNDEBUG /DUNICODE /D_UNICODE ^
     !WV2_FLAGS! ^
     /Ithird_party\imgui /Ithird_party\imgui\backends /Isrc ^
@@ -43,7 +43,7 @@ cl /nologo /std:c++17 /utf-8 /O2 /MT /EHsc /W3 /DNDEBUG /DUNICODE /D_UNICODE ^
     /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF ^
     !WV2_LIBS! ^
     d3d11.lib d3dcompiler.lib dxgi.lib dwmapi.lib winmm.lib winhttp.lib ws2_32.lib iphlpapi.lib crypt32.lib bcrypt.lib pdh.lib comdlg32.lib shell32.lib user32.lib gdi32.lib gdiplus.lib psapi.lib advapi32.lib imm32.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib setupapi.lib ^
-    /OUT:..\releases\ViceBox-GTA6-Emulator.exe
+    /OUT:..\releases\Aetherix.exe
 if errorlevel 1 (
     popd
     exit /b 1
@@ -54,5 +54,5 @@ rmdir /s /q "build_obj"
 
 echo.
 echo SUCCESS! Built standalone Windows executable:
-dir "..\releases\ViceBox-GTA6-Emulator.exe"
+dir "..\releases\Aetherix.exe"
 popd

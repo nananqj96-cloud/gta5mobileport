@@ -114,7 +114,8 @@ public:
                            std::string& outError,
                            bool forEmbed = false,
                            std::function<void(const std::string&)> onOutputLine = nullptr,
-                           bool suppressDevTools = false) {
+                           bool suppressDevTools = false,
+                           const RECT* initialRect = nullptr) {
         if (!IsExeFilePath(utf8Path)) {
             outError = "Selected file is not a Windows .exe executable.";
             return false;
@@ -172,6 +173,14 @@ public:
         if (forEmbed) {
             si.dwFlags |= STARTF_USESHOWWINDOW;
             si.wShowWindow = SW_SHOWNOACTIVATE;
+            if (initialRect && (initialRect->right - initialRect->left) >= 320 &&
+                (initialRect->bottom - initialRect->top) >= 180) {
+                si.dwFlags |= STARTF_USEPOSITION | STARTF_USESIZE;
+                si.dwX = static_cast<DWORD>(std::max<LONG>(0, initialRect->left + 4));
+                si.dwY = static_cast<DWORD>(std::max<LONG>(0, initialRect->top + 4));
+                si.dwXSize = static_cast<DWORD>(std::max<LONG>(320, (initialRect->right - initialRect->left) - 8));
+                si.dwYSize = static_cast<DWORD>(std::max<LONG>(180, (initialRect->bottom - initialRect->top) - 8));
+            }
         }
         if (hPipeWrite) {
             si.dwFlags |= STARTF_USESTDHANDLES;
@@ -1027,7 +1036,7 @@ private:
             drawStr("Process Pacing Limiter enforcing hard frame ceiling", fSmall, brWhite, rx + S(18.0f), ry + S(21.0f));
         } else {
             drawStr("FAKE FPS CAP: OFF (NATIVE UNLOCKED)", fMonoB, brGreen, rx + S(18.0f), ry + S(5.0f));
-            drawStr("Enable in ViceBox Developer Tab to cap target .exe", fSmall, brDim, rx + S(18.0f), ry + S(21.0f));
+            drawStr("Enable in Aetherix Developer Tab to cap target .exe", fSmall, brDim, rx + S(18.0f), ry + S(21.0f));
         }
 
         // =========================================================================
