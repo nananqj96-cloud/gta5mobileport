@@ -755,7 +755,7 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
 
     y += 10.0f;
     drawSectionTitle("PLATFORM");
-    drawNavItem(3, "##snav_upd",  "Updates",                    "v5.0",   th.accentPrimary, 3);
+    drawNavItem(3, "##snav_upd",  "Updates",                    "v6.0",   th.accentPrimary, 3);
     drawNavItem(4, "##snav_cfg",  "Settings & Themes",          nullptr,  th.accentPrimary, 4);
     drawNavItem(5, "##snav_log",  "System Logs",                nullptr,  th.textMuted,     5);
 
@@ -4006,10 +4006,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                     kbmEngine.SetTargetChiakiHwnd(curHwnd);
                     if (compOk && exeHost.IsCompositorCaptureMode()) gpuCompositor.StartCapture(curHwnd);
                 }
-                // Automatic safety net: if WGC stealth capture didn't yield a frame within 2.8s,
+                // Automatic safety net: if WGC stealth capture didn't yield a frame within 5.0s,
                 // seamlessly upgrade to true Win32 SetParent(WS_CHILD) directly inside Aetherix!
                 if (exeHost.IsCompositorCaptureMode() &&
-                    exeHost.GetDockedDurationMs() > 2800ULL &&
+                    exeHost.GetDockedDurationMs() > 5000ULL &&
                     !gpuCompositor.HasValidFrame()) {
                     gpuCompositor.StopCapture();
                     if (exeHost.FallbackToTrueChildEmbed("WGC frame timeout — direct child containment active")) {

@@ -500,6 +500,10 @@ private:
         GetClassNameW(hwnd, cls, 128);
         if (IsIgnoredSystemClass(cls)) return;
 
+        // Skip child / owned / message-only internal widgets!
+        if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) != 0) return;
+        if (GetWindow(hwnd, GW_OWNER) != nullptr) return;
+
         // Mode 1 (Direct Win32 WS_CHILD Embed): strip taskbar/chrome & pin behind Aetherix on create/show
         // so zero separate desktop window or taskbar icon EVER flashes before DockWindow calls SetParent!
         if (!self->compositorCaptureMode_) {
@@ -515,7 +519,12 @@ private:
                     ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
                     ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+                    constexpr DWORD kDwmAttrTransitions = 3;
+                    BOOL disableAnim = TRUE;
+                    DwmSetWindowAttribute(hwnd, kDwmAttrTransitions, &disableAnim, sizeof(disableAnim));
                 } else {
+                    RECT nr{};
+                    if (!GetWindowRect(hwnd, &nr) || (nr.right - nr.left) < 120 || (nr.bottom - nr.top) < 90) return;
                     self->StripWindowChrome(hwnd, false);
                     self->SyncCompositorBehindBounds(true, hwnd);
                 }
@@ -534,28 +543,37 @@ private:
 
         if (event == EVENT_OBJECT_CREATE) {
             // Pre-cloak BEFORE Qt6 calls ShowWindow — zero taskbar button, zero desktop flash,
-            // and never prematurely injects SWP_SHOWWINDOW during QWindow construction!
+            // NEVER resizes internal 0x0 helper widgets and NEVER sets WS_EX_LAYERED (keeps OpenGL WGL & WGC 100% native!).
             LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
-            ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+            ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW | WS_EX_LAYERED);
+            ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-            SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
+            constexpr DWORD kDwmAttrTransitions = 3;
+            BOOL disableAnim = TRUE;
+            DwmSetWindowAttribute(hwnd, kDwmAttrTransitions, &disableAnim, sizeof(disableAnim));
             return;
         }
 
-        // Cloak the newly shown chiaki.exe window BEFORE Windows paints a single visible frame!
+        // EVENT_OBJECT_SHOW: ignore tiny invisible/helper widgets
+        RECT nr{};
+        if (!GetWindowRect(hwnd, &nr) || (nr.right - nr.left) < 120 || (nr.bottom - nr.top) < 90) return;
+
+        // Pin the newly shown chiaki.exe window strictly behind Aetherix BEFORE it can appear in front!
         if (!self->targetHwnd_ || hwnd == self->targetHwnd_) {
-            self->ApplyCompositorStealth(hwnd, true);
+            LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
+            self->ApplyCompositorStealth(hwnd, needsEvict);
             self->ReclaimParentFocus();
         } else {
             // Suppress stray secondary window immediately if it's smaller than our live target
-            RECT tr{}, nr{};
+            RECT tr{};
             GetWindowRect(self->targetHwnd_, &tr);
-            GetWindowRect(hwnd, &nr);
             int tw = tr.right - tr.left, th = tr.bottom - tr.top;
             int nw = nr.right - nr.left, nh = nr.bottom - nr.top;
             if (nw > tw + 80 && nh > th + 80) {
-                self->ApplyCompositorStealth(hwnd, true);
+                LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
+                self->ApplyCompositorStealth(hwnd, needsEvict);
             } else {
                 ShowWindow(hwnd, SW_HIDE);
             }
@@ -639,17 +657,22 @@ private:
 
     static bool IsIgnoredSystemClass(const wchar_t* cls) {
         if (!cls || !cls[0]) return true;
+        // IMPORTANT: NEVER skip L"Qt6QWindowIcon" — that is the main window class name of chiaki-ng (Qt 6)!
         static const wchar_t* kSkip[] = {
             L"IME", L"MSCTFIME UI", L"CicMarshalWndClass",
             L"tooltips_class32", L"DummyDWMListenerWindow",
             L"EdgeUiInputTopWndClass", L"ApplicationFrameInputSinkWindow",
             L"WorkerW", L"Progman", L"Shell_TrayWnd",
-            L"Qt6QWindowToolTipSaveBits", L"Qt6QWindowIcon"
+            L"Qt6QWindowToolTipSaveBits"
         };
         for (const wchar_t* s : kSkip) {
             if (_wcsicmp(cls, s) == 0) return true;
         }
-        if (wcsstr(cls, L"ToolTip") != nullptr || wcsstr(cls, L"Popup") != nullptr) {
+        if (wcsstr(cls, L"ToolTip") != nullptr ||
+            wcsstr(cls, L"Popup") != nullptr ||
+            wcsstr(cls, L"Internal_Widget") != nullptr ||
+            wcsstr(cls, L"QEventDispatcher") != nullptr ||
+            wcsstr(cls, L"MessageWindow") != nullptr) {
             return true;
         }
         return false;
@@ -687,9 +710,9 @@ private:
         if (owner != nullptr && (w < 480 || h < 270)) return TRUE;
 
         LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        // NOTE: Do NOT skip WS_EX_TOOLWINDOW if our own WinEvent hook already stealth-cloaked it!
-        bool alreadyStealthed = ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT)) ==
-                                 (WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT));
+        // NOTE: Do NOT skip WS_EX_TOOLWINDOW if our own WinEvent hook already pre-cloaked it!
+        bool alreadyStealthed = ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ==
+                                 (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
         if ((exStyle & WS_EX_TOOLWINDOW) && !alreadyStealthed && !ctx->allowFallback) return TRUE;
 
         int64_t score = static_cast<int64_t>(w) * static_cast<int64_t>(h);
@@ -766,22 +789,20 @@ private:
         }
 
         // CRITICAL WIN32 SHELL RULE: To remove an already-created top-level window from
-        // Windows Taskbar & Alt-Tab permanently, we MUST hide it before switching
-        // WS_EX_APPWINDOW -> WS_EX_TOOLWINDOW and then apply SWP_FRAMECHANGED!
+        // Windows Taskbar & Alt-Tab permanently, hide it before switching WS_EX_APPWINDOW ->
+        // WS_EX_TOOLWINDOW and then re-show strictly behind parentHwnd_ with SWP_NOACTIVATE!
         if (forceShellEvict && IsWindowVisible(hwnd)) {
             ShowWindow(hwnd, SW_HIDE);
         }
 
         StripWindowChrome(hwnd, false);
 
+        // Keep 100% native OpenGL WGL / WGC surface (NO WS_EX_LAYERED!) while hiding completely
+        // from Windows Taskbar, Alt-Tab, focus, and mouse hit-testing — occluded strictly behind Aetherix!
         LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW);
-        ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED);
+        ex &= ~(WS_EX_APPWINDOW | WS_EX_OVERLAPPEDWINDOW | WS_EX_LAYERED);
+        ex |= (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-
-        // LWA_ALPHA = 1 (0.4% alpha): completely invisible & click-through on desktop,
-        // while Windows.Graphics.Capture reads its 100%-opaque DWM surface at 60Hz zero-copy!
-        SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
 
         stealthEvicted_ = true;
         SyncCompositorBehindBounds(true, hwnd);
@@ -833,13 +854,15 @@ private:
         ComputeChildTargetRect(w, h, cx, cy, cw, ch);
 
         if (compositorCaptureMode_) {
-            // Mode 0 (Aetherix Stealth GPU Compositor): Completely invisible, zero-taskbar,
-            // zero-Alt-Tab, click-through top-level source pinned strictly behind Aetherix's
+            // Mode 0 (Aetherix Stealth GPU Compositor): Borderless, zero-taskbar,
+            // zero-Alt-Tab, click-through top-level source occluded strictly behind Aetherix's
             // viewport while Aetherix's D3D11 SwapChain renders the live PS5 video + Frame Gen
             // + ReShade FX + Customizable Rockstar Dev HUD + [U] Control Center directly INSIDE Aetherix!
             childMode_ = false;
             ShowWindow(containerHwnd_, SW_HIDE);
-            ApplyCompositorStealth(hwnd, true);
+            LONG_PTR curEx = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            bool needsEvict = ((curEx & WS_EX_APPWINDOW) != 0) || ((curEx & WS_EX_TOOLWINDOW) == 0);
+            ApplyCompositorStealth(hwnd, needsEvict);
             ReclaimParentFocus();
             if (onLog_) onLog_("[EMBED] Locked " + exeName_ + " strictly INSIDE Aetherix (Stealth GPU Compositor — zero separate window)");
         } else {
@@ -888,11 +911,11 @@ private:
             ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
         }
         RECT vp = GetViewportScreenRect(topOffsetPx_);
-        // Inset by 4px so chiaki.exe edges NEVER peek around Aetherix borders even if alpha wasn't applied!
-        int x = vp.left + 4;
-        int y = vp.top + 4;
-        int w = std::max(320, static_cast<int>(vp.right - vp.left) - 8);
-        int h = std::max(180, static_cast<int>(vp.bottom - vp.top) - 8);
+        // Inset by 8px strictly inside Aetherix's opaque viewport so chiaki.exe edges NEVER peek out!
+        int x = vp.left + 8;
+        int y = vp.top + 8;
+        int w = std::max(320, static_cast<int>(vp.right - vp.left) - 16);
+        int h = std::max(180, static_cast<int>(vp.bottom - vp.top) - 16);
 
         UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
         if (frameChanged) {
@@ -918,12 +941,12 @@ private:
                           (GetMenu(targetHwnd_) != nullptr);
 
         if (compositorCaptureMode_) {
-            constexpr LONG_PTR kRequiredStealthEx = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            constexpr LONG_PTR kRequiredStealthEx = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
             if ((exStyle & kRequiredStealthEx) != kRequiredStealthEx) {
                 dirtyStyle = true;
             }
             if (dirtyStyle || !stealthEvicted_) {
-                bool needShellEvict = ((exStyle & WS_EX_APPWINDOW) != 0) || !stealthEvicted_;
+                bool needShellEvict = ((exStyle & WS_EX_APPWINDOW) != 0) || ((exStyle & WS_EX_TOOLWINDOW) == 0);
                 ApplyCompositorStealth(targetHwnd_, needShellEvict);
             } else {
                 SyncCompositorBehindBounds(false);

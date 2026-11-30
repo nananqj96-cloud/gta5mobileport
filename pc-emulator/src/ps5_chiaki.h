@@ -531,10 +531,10 @@ public:
             regSetRawStr(hkSet, L"keyboard_enabled", L"true");
             regSetRawStr(hkSet, L"mouse_touch_enabled", L"false");
 
-            int gx = static_cast<int>(initialViewportRect.left);
-            int gy = static_cast<int>(initialViewportRect.top);
-            int gw = std::max(640, static_cast<int>(initialViewportRect.right - initialViewportRect.left));
-            int gh = std::max(360, static_cast<int>(initialViewportRect.bottom - initialViewportRect.top));
+            int gx = static_cast<int>(initialViewportRect.left) + 8;
+            int gy = static_cast<int>(initialViewportRect.top) + 8;
+            int gw = std::max(640, static_cast<int>(initialViewportRect.right - initialViewportRect.left) - 16);
+            int gh = std::max(360, static_cast<int>(initialViewportRect.bottom - initialViewportRect.top) - 16);
             wchar_t geomBuf[128]{};
             std::swprintf(geomBuf, 128, L"@Rect(%d %d %d %d)", gx, gy, gw, gh);
             regSetRawStr(hkSet, L"geometry", geomBuf);
@@ -801,8 +801,17 @@ private:
         return !cancelWorker_.load();
     }
 
+    static bool IsBenignChiakiNotice(const std::string& low) {
+        return low.find("steam deck") != std::string::npos ||
+               low.find("haptics offline") != std::string::npos ||
+               low.find("native gyro") != std::string::npos ||
+               low.find("hidapi") != std::string::npos ||
+               low.find("could not open controller") != std::string::npos;
+    }
+
     static bool IsSafeDiagnosticLine(const std::string& low) {
-        return low.find("rp-registkey") == std::string::npos &&
+        return !IsBenignChiakiNotice(low) &&
+               low.find("rp-registkey") == std::string::npos &&
                low.find("rp_regist_key") == std::string::npos &&
                low.find("morning") == std::string::npos &&
                low.find("rp_key") == std::string::npos &&
@@ -896,7 +905,7 @@ private:
         }
 
         std::string logFileErr = ReadLatestChiakiSessionLogError(ft);
-        std::string specific = !logFileErr.empty() ? logFileErr : (!capturedErr.empty() ? capturedErr : lastLine);
+        std::string specific = !logFileErr.empty() ? logFileErr : capturedErr;
 
         DWORD exitCode = 0;
         bool hasExit = (devCtrl_ && devCtrl_->QueryTargetExitCode(exitCode) && exitCode != STILL_ACTIVE);
