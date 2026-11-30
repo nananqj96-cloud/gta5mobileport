@@ -168,17 +168,17 @@ public:
         };
         const char* buildExe = kBuildFlavors[std::clamp(cfg.devBuildFlavor, 0, 3)];
 
-        const float pad = 10.0f;
-        float leftY  = vpY + pad;
-        float rightY = vpY + pad;
+        const float edgePad = 10.0f;
+        float leftY  = vpY + edgePad;
+        float rightY = vpY + edgePad;
 
         // =====================================================================
         // MODULE 1: ROCKSTAR BUILD WATERMARK & CAPTURE STAMP (Americas_1)
         // =====================================================================
         if (cfg.devShowBuildStamp) {
             const float barH = 24.0f * sc;
-            ImVec2 b0(vpX + pad, vpY + pad);
-            ImVec2 b1(vpX + vpW - pad, vpY + pad + barH);
+            ImVec2 b0(vpX + edgePad, vpY + edgePad);
+            ImVec2 b1(vpX + vpW - edgePad, vpY + edgePad + barH);
             dl->AddRectFilled(b0, b1, cTermBgDk, 4.0f);
             dl->AddRect(b0, b1, cBorder, 4.0f, 0, 1.0f);
 
@@ -210,7 +210,7 @@ public:
         const float leftColW = std::min(430.0f * sc, vpW * 0.44f);
         if (cfg.devShowPerfStrip) {
             const float boxH = 122.0f * sc;
-            ImVec2 p0(vpX + pad, leftY);
+            ImVec2 p0(vpX + edgePad, leftY);
             ImVec2 p1(p0.x + leftColW, p0.y + boxH);
             dl->AddRectFilled(p0, p1, cTermBg, 4.0f);
             dl->AddRect(p0, p1, cBorder, 4.0f, 0, 1.0f);
@@ -283,7 +283,7 @@ public:
         // =====================================================================
         if (cfg.devShowCoordsWanted && leftY + 82.0f * sc < vpY + vpH - 40.0f) {
             const float boxH = 78.0f * sc;
-            ImVec2 c0(vpX + pad, leftY);
+            ImVec2 c0(vpX + edgePad, leftY);
             ImVec2 c1(c0.x + leftColW, c0.y + boxH);
             dl->AddRectFilled(c0, c1, cTermBg, 4.0f);
             dl->AddRect(c0, c1, cBorderDm, 4.0f, 0, 1.0f);
@@ -327,7 +327,7 @@ public:
         // =====================================================================
         if (cfg.devShowRagePools && leftY + 98.0f * sc < vpY + vpH - 40.0f) {
             const float boxH = 104.0f * sc;
-            ImVec2 r0(vpX + pad, leftY);
+            ImVec2 r0(vpX + edgePad, leftY);
             ImVec2 r1(r0.x + leftColW, r0.y + boxH);
             dl->AddRectFilled(r0, r1, cTermBg, 4.0f);
             dl->AddRect(r0, r1, cBorderDm, 4.0f, 0, 1.0f);
@@ -368,7 +368,7 @@ public:
         // RIGHT COLUMN: AUTHENTIC ROCKSTAR GTA 6 "AI DEBUG" + WORLD EVENTS + RAG
         // =====================================================================
         const float rightColW = std::min(338.0f * sc, vpW * 0.36f);
-        const float rightX    = vpX + vpW - rightColW - pad;
+        const float rightX    = vpX + vpW - rightColW - edgePad;
 
         // MODULE 5: AUTHENTIC ROCKSTAR GTA 6 "AI DEBUG" SUBSYSTEM INSPECTOR
         if (cfg.devShowAiDebug && vpW >= 680.0f) {
@@ -498,36 +498,36 @@ public:
             const float maxConsH = std::max(96.0f, vpH * 0.48f);
             const float consH    = std::min(maxConsH, hdrH + visLines * lineH + 10.0f);
 
-            float cx0 = vpX + pad;
-            float cy0 = vpY + vpH - consH - pad;
-            float cw  = std::min(760.0f * sc, vpW - pad * 2.0f);
+            float cx0 = vpX + edgePad;
+            float cy0 = vpY + vpH - consH - edgePad;
+            float cw  = std::min(760.0f * sc, vpW - edgePad * 2.0f);
 
             switch (std::clamp(cfg.devConsoleDock, 0, 4)) {
                 case 0: // Bottom-Left (avoids overlapping right AI panels)
-                    cx0 = vpX + pad;
-                    cw  = (vpW >= 1040.0f) ? std::min(vpW - rightColW - pad * 3.0f, 760.0f * sc) : (vpW - pad * 2.0f);
-                    cy0 = vpY + vpH - consH - pad;
+                    cx0 = vpX + edgePad;
+                    cw  = (vpW >= 1040.0f) ? std::min(vpW - rightColW - edgePad * 3.0f, 760.0f * sc) : (vpW - edgePad * 2.0f);
+                    cy0 = vpY + vpH - consH - edgePad;
                     break;
                 case 1: // Top-Left (below Perf/Coords stack)
-                    cx0 = vpX + pad;
-                    cw  = std::min(680.0f * sc, vpW - pad * 2.0f);
-                    cy0 = std::min(leftY, vpY + vpH - consH - pad);
+                    cx0 = vpX + edgePad;
+                    cw  = std::min(680.0f * sc, vpW - edgePad * 2.0f);
+                    cy0 = std::min(leftY, vpY + vpH - consH - edgePad);
                     break;
                 case 2: // Bottom-Right
-                    cw  = std::min(680.0f * sc, vpW - pad * 2.0f);
-                    cx0 = vpX + vpW - cw - pad;
-                    cy0 = vpY + vpH - consH - pad;
+                    cw  = std::min(680.0f * sc, vpW - edgePad * 2.0f);
+                    cx0 = vpX + vpW - cw - edgePad;
+                    cy0 = vpY + vpH - consH - edgePad;
                     break;
                 case 3: // Top-Right (below AI/Events stack)
-                    cw  = std::min(620.0f * sc, vpW - pad * 2.0f);
-                    cx0 = vpX + vpW - cw - pad;
-                    cy0 = std::min(rightY, vpY + vpH - consH - pad);
+                    cw  = std::min(620.0f * sc, vpW - edgePad * 2.0f);
+                    cx0 = vpX + vpW - cw - edgePad;
+                    cy0 = std::min(rightY, vpY + vpH - consH - edgePad);
                     break;
                 case 4: // Bottom-Full-Width Terminal
                 default:
-                    cx0 = vpX + pad;
-                    cw  = vpW - pad * 2.0f;
-                    cy0 = vpY + vpH - consH - pad;
+                    cx0 = vpX + edgePad;
+                    cw  = vpW - edgePad * 2.0f;
+                    cy0 = vpY + vpH - consH - edgePad;
                     break;
             }
 
