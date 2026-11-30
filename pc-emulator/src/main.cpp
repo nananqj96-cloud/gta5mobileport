@@ -607,11 +607,11 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
     const char* subHdr = isPs5StreamLive
-        ? "REAL GTA 6 · PS5 LIVE  //  v3.2"
+        ? "REAL GTA 6 · PS5 LIVE  //  v3.3"
         : (exeHost.IsVisible()
-               ? "EMBEDDED .EXE VIEWPORT  //  v3.2"
-               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.2"
-                                           : "PS5 · REAL GTA 6 · XBOX  //  v3.2"));
+               ? "EMBEDDED .EXE VIEWPORT  //  v3.3"
+               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.3"
+                                           : "PS5 · REAL GTA 6 · XBOX  //  v3.3"));
     dl->AddText(ImVec2(50.0f, 30.0f), ColAlpha(Palette::TextDim, 0.95f), subHdr);
     ImGui::PopFont();
 
@@ -1749,7 +1749,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     // =========================================================================
     {
         const bool hasErr = (st.phase == RealGta6Phase::Error && !st.error.empty());
-        const float heroH = hasErr ? 154.0f : (isConnecting ? 132.0f : 108.0f);
+        const float heroH = hasErr ? 182.0f : (isConnecting ? 132.0f : 108.0f);
         ImVec2 h0 = SPos(x, y), h1 = SPos(x + w, y + heroH);
         cdl->AddRectFilled(h0, h1, ColAlpha(ImVec4(0.035f, 0.085f, 0.19f, 0.86f), alpha), 12.0f);
         cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : kPs5Blue), 0.72f * alpha), 12.0f, 0, 1.5f);
@@ -1846,13 +1846,13 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
         }
 
         if (hasErr) {
-            float errY = y + heroH - 44.0f;
-            cdl->AddRectFilled(SPos(hx, errY), SPos(x + w - 16.0f, errY + 34.0f),
+            float errY = y + heroH - 72.0f;
+            cdl->AddRectFilled(SPos(hx, errY), SPos(x + w - 16.0f, errY + 62.0f),
                                ColAlpha(ImVec4(0.32f, 0.06f, 0.09f, 0.92f), alpha), 7.0f);
             cdl->AddText(nullptr, 13.0f, SPos(hx + 10.0f, errY + 8.0f),
                          ColAlpha(ImVec4(1.0f, 0.56f, 0.56f, 1.0f), alpha),
                          st.error.c_str(), nullptr, w - 135.0f);
-            ImGui::SetCursorPos(ImVec2(x + w - 98.0f, errY + 4.0f));
+            ImGui::SetCursorPos(ImVec2(x + w - 98.0f, errY + 18.0f));
             if (ImGui::Button("Dismiss##rg6err", ImVec2(76.0f, 26.0f))) {
                 realGta6.ClearError();
             }
@@ -2893,7 +2893,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     g_hWnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         wc.lpszClassName,
-        L"VICEBOX X v3.2 — Real GTA 6 (In-Window PS5 Remote Play) & Console Emulator",
+        L"VICEBOX X v3.3 — Real GTA 6 (In-Window PS5 Remote Play) & Console Emulator",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, nullptr);
@@ -3058,7 +3058,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ParticleSystem particles;
     particles.Init(static_cast<float>(winW), static_cast<float>(winH));
 
-    app.PushLog("[HYPERVISOR] ViceBox X v3.2 initialized (Dedicated Real GTA 6 In-Window PS5 Tab + Embedded WebGPU + fitanyexe)");
+    app.PushLog("[HYPERVISOR] ViceBox X v3.3 initialized (Dedicated Real GTA 6 In-Window PS5 Tab + Qt6 @ByteArray Fix + Embedded WebGPU)");
     app.PushLog(viewportHost.IsSupportedBuild()
                     ? "[VIEWPORT] Embedded Edge WebView2 Host compiled in (zero external DLLs, static loader)"
                     : "[VIEWPORT] WebView2 SDK not present in build — using external frameless window fallback");

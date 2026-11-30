@@ -106,14 +106,15 @@ public:
     }
 
     bool LaunchExe(const std::string& utf8Path, std::string& outError, bool forEmbed = false) {
-        return LaunchExeWithArgs(utf8Path, "", outError, forEmbed, nullptr);
+        return LaunchExeWithArgs(utf8Path, "", outError, forEmbed, nullptr, false);
     }
 
     bool LaunchExeWithArgs(const std::string& utf8Path,
                            const std::string& utf8Args,
                            std::string& outError,
                            bool forEmbed = false,
-                           std::function<void(const std::string&)> onOutputLine = nullptr) {
+                           std::function<void(const std::string&)> onOutputLine = nullptr,
+                           bool suppressDevTools = false) {
         if (!IsExeFilePath(utf8Path)) {
             outError = "Selected file is not a Windows .exe executable.";
             return false;
@@ -245,8 +246,10 @@ public:
         sessionRunning_.store(true);
         userHidOverlay_.store(false);
 
-        limiterThread_ = std::thread([this]() { LimiterLoop(); });
-        overlayThread_ = std::thread([this]() { OverlayLoop(); });
+        if (!suppressDevTools) {
+            limiterThread_ = std::thread([this]() { LimiterLoop(); });
+            overlayThread_ = std::thread([this]() { OverlayLoop(); });
+        }
         if (hPipeRead && onOutputLine) {
             pipeThread_ = std::thread([this, hPipeRead, cb = std::move(onOutputLine)]() {
                 std::string acc;
@@ -301,6 +304,17 @@ public:
 
     bool IsTargetAlive() const {
         return IsAnyTargetAlive();
+    }
+
+    bool QueryTargetExitCode(DWORD& outCode) const {
+        outCode = 0;
+        HANDLE hRoot = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            hRoot = hTargetProc_;
+        }
+        if (!hRoot) return false;
+        return GetExitCodeProcess(hRoot, &outCode) != FALSE;
     }
 
     std::string GetExeName() const {

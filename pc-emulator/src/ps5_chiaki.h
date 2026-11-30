@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -239,7 +240,7 @@ public:
         if (onProgress) onProgress(0.02f, "Downloading official chiaki-ng v1.10.1 from GitHub Releases (~113 MB)...");
 
         HINTERNET hSess = WinHttpOpen(
-            L"ViceBoxX-ChiakiInstaller/3.2",
+            L"ViceBoxX-ChiakiInstaller/3.3",
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!hSess) {
@@ -415,6 +416,11 @@ public:
 
     /**
      * Writes an isolated ephemeral QSettings profile ("vicebox_gta6") for official chiaki.exe:
+     *   - Encodes QByteArray keys (`server_mac`, `rp_regist_key`, `rp_key`) using Qt 6's exact
+     *     QWinSettingsPrivate `@ByteArray(...)` UTF-16LE Registry format (REG_BINARY without NUL
+     *     when containing 0x00 bytes, REG_SZ with NUL otherwise) so chiaki-ng loads all 6/16/16
+     *     credential bytes cleanly instead of all zeros!
+     *   - Escapes leading '@' as '@@' for QString values (e.g. `server_nickname`).
      *   - render_backend = "opengl" & vulkan_startup_pending = "false" (prevents Vulkan swapchain
      *     loss / detached fallback relaunch when embedded inside ViceBox X!)
      *   - window_type = "Adjust Manually" & fullscreen_doubleclick = "false" (prevents showFullScreen!)
@@ -423,16 +429,42 @@ public:
      */
     static bool WriteEphemeralChiakiProfile(const Ps5Credentials& creds, const RealGta6Settings& cfg,
                                             const RECT& initialViewportRect) {
-        auto regSetStr = [](HKEY hk, const wchar_t* name, const std::wstring& val) {
+        auto regSetRawStr = [](HKEY hk, const wchar_t* name, const std::wstring& val) {
             RegSetValueExW(hk, name, 0, REG_SZ,
                            reinterpret_cast<const BYTE*>(val.c_str()),
                            static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
         };
+        auto regSetQString = [&](HKEY hk, const wchar_t* name, const std::wstring& val) {
+            // Qt QSettingsPrivate::variantToString escapes strings starting with '@' as "@@..."
+            std::wstring escaped = (!val.empty() && val[0] == L'@') ? (L"@" + val) : val;
+            regSetRawStr(hk, name, escaped);
+        };
         auto regSetDword = [](HKEY hk, const wchar_t* name, DWORD val) {
             RegSetValueExW(hk, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&val), sizeof(val));
         };
-        auto regSetBin = [](HKEY hk, const wchar_t* name, const uint8_t* data, size_t len) {
-            RegSetValueExW(hk, name, 0, REG_BINARY, data, static_cast<DWORD>(len));
+        auto regSetQByteArray = [](HKEY hk, const wchar_t* name, const uint8_t* data, size_t len) {
+            // Exact match to Qt 6 QWinSettingsPrivate::set() + QSettingsPrivate::variantToString():
+            // "@ByteArray(" + each raw byte 0x00..0xFF widened 1:1 to UTF-16 wchar_t + ")".
+            // If any wchar_t is 0x0000 (embedded NUL), Qt stores REG_BINARY of exact wchar byte
+            // count (NO trailing NUL); otherwise Qt stores REG_SZ with trailing NUL.
+            std::wstring encoded;
+            encoded.reserve(12 + len);
+            encoded.append(L"@ByteArray(");
+            bool hasZero = false;
+            for (size_t i = 0; i < len; ++i) {
+                if (data[i] == 0) hasZero = true;
+                encoded.push_back(static_cast<wchar_t>(data[i]));
+            }
+            encoded.push_back(L')');
+            if (hasZero) {
+                RegSetValueExW(hk, name, 0, REG_BINARY,
+                               reinterpret_cast<const BYTE*>(encoded.data()),
+                               static_cast<DWORD>(encoded.size() * sizeof(wchar_t)));
+            } else {
+                RegSetValueExW(hk, name, 0, REG_SZ,
+                               reinterpret_cast<const BYTE*>(encoded.c_str()),
+                               static_cast<DWORD>((encoded.size() + 1) * sizeof(wchar_t)));
+            }
         };
 
         Ps5CredentialVault::ScrubEphemeralChiakiRegistry(true);
@@ -448,7 +480,7 @@ public:
         HKEY hkHosts = nullptr;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Chiaki\\Chiaki-vicebox_gta6\\registered_hosts",
                             0, nullptr, 0, KEY_WRITE, nullptr, &hkHosts, nullptr) == ERROR_SUCCESS) {
-            regSetStr(hkHosts, L"size", L"1");
+            regSetRawStr(hkHosts, L"size", L"1");
             RegCloseKey(hkHosts);
         }
 
@@ -456,12 +488,12 @@ public:
         if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Chiaki\\Chiaki-vicebox_gta6\\registered_hosts\\1",
                             0, nullptr, 0, KEY_WRITE, nullptr, &hkHost1, nullptr) == ERROR_SUCCESS) {
             regSetDword(hkHost1, L"target", 1000100); // CHIAKI_TARGET_PS5_1
-            regSetStr(hkHost1, L"server_nickname", Utf8ToWideLocal(creds.serverNickname));
-            regSetBin(hkHost1, L"server_mac", creds.serverMac.data(), creds.serverMac.size());
-            regSetBin(hkHost1, L"rp_regist_key", creds.rpRegistKey.data(), creds.rpRegistKey.size());
-            regSetBin(hkHost1, L"rp_key", creds.rpKey.data(), creds.rpKey.size());
+            regSetQString(hkHost1, L"server_nickname", Utf8ToWideLocal(creds.serverNickname));
+            regSetQByteArray(hkHost1, L"server_mac", creds.serverMac.data(), creds.serverMac.size());
+            regSetQByteArray(hkHost1, L"rp_regist_key", creds.rpRegistKey.data(), creds.rpRegistKey.size());
+            regSetQByteArray(hkHost1, L"rp_key", creds.rpKey.data(), creds.rpKey.size());
             regSetDword(hkHost1, L"rp_key_type", creds.rpKeyType);
-            regSetStr(hkHost1, L"console_pin", L"0");
+            regSetRawStr(hkHost1, L"console_pin", L"0");
             RegCloseKey(hkHost1);
         }
 
@@ -469,19 +501,19 @@ public:
         if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Chiaki\\Chiaki-vicebox_gta6\\settings",
                             0, nullptr, 0, KEY_WRITE, nullptr, &hkSet, nullptr) == ERROR_SUCCESS) {
             const bool want1080p = cfg.res1080p || cfg.supersample720p;
-            regSetStr(hkSet, L"resolution_local_ps5", want1080p ? L"1080p" : L"720p");
+            regSetRawStr(hkSet, L"resolution_local_ps5", want1080p ? L"1080p" : L"720p");
             regSetDword(hkSet, L"fps_local_ps5", static_cast<DWORD>(cfg.fps == 30 ? 30 : 60));
             DWORD kbps = static_cast<DWORD>(std::clamp(cfg.bitrateMbps, 5, 50) * 1000);
             regSetDword(hkSet, L"bitrate_local_ps5", kbps);
-            regSetStr(hkSet, L"codec_local_ps5", cfg.useHevc ? L"h265" : L"h264");
-            regSetStr(hkSet, L"hw_decoder", L"auto");
+            regSetRawStr(hkSet, L"codec_local_ps5", cfg.useHevc ? L"h265" : L"h264");
+            regSetRawStr(hkSet, L"hw_decoder", L"auto");
 
             // Force OpenGL + non-fullscreen resizable window pre-sized to ViceBox X viewport!
-            regSetStr(hkSet, L"render_backend", L"opengl");
-            regSetStr(hkSet, L"vulkan_startup_pending", L"false");
-            regSetStr(hkSet, L"window_type", L"Adjust Manually");
-            regSetStr(hkSet, L"fullscreen_doubleclick", L"false");
-            regSetStr(hkSet, L"disconnect_action", cfg.sleepOnDisconnect ? L"sleep" : L"nothing");
+            regSetRawStr(hkSet, L"render_backend", L"opengl");
+            regSetRawStr(hkSet, L"vulkan_startup_pending", L"false");
+            regSetRawStr(hkSet, L"window_type", L"Adjust Manually");
+            regSetRawStr(hkSet, L"fullscreen_doubleclick", L"false");
+            regSetRawStr(hkSet, L"disconnect_action", cfg.sleepOnDisconnect ? L"sleep" : L"nothing");
 
             int gx = static_cast<int>(initialViewportRect.left);
             int gy = static_cast<int>(initialViewportRect.top);
@@ -489,17 +521,17 @@ public:
             int gh = std::max(360, static_cast<int>(initialViewportRect.bottom - initialViewportRect.top));
             wchar_t geomBuf[128]{};
             std::swprintf(geomBuf, 128, L"@Rect(%d %d %d %d)", gx, gy, gw, gh);
-            regSetStr(hkSet, L"geometry", geomBuf);
-            regSetStr(hkSet, L"stream_geometry", geomBuf);
+            regSetRawStr(hkSet, L"geometry", geomBuf);
+            regSetRawStr(hkSet, L"stream_geometry", geomBuf);
             RegCloseKey(hkSet);
         }
 
         HKEY hkPl = nullptr;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Chiaki\\pl_render_params\\placebo_settings",
                             0, nullptr, 0, KEY_WRITE, nullptr, &hkPl, nullptr) == ERROR_SUCCESS) {
-            regSetStr(hkPl, L"version", L"0");
-            regSetStr(hkPl, L"downscaler", cfg.supersample720p ? L"lanczos" : L"hermite");
-            regSetStr(hkPl, L"upscaler", L"ewa_lanczos");
+            regSetRawStr(hkPl, L"version", L"0");
+            regSetRawStr(hkPl, L"downscaler", cfg.supersample720p ? L"lanczos" : L"hermite");
+            regSetRawStr(hkPl, L"upscaler", L"ewa_lanczos");
             RegCloseKey(hkPl);
         }
         return true;
@@ -527,6 +559,11 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             activeSettings_ = settings;
+            lastChiakiError_.clear();
+            recentChiakiLines_.clear();
+            launchFileTime_.dwLowDateTime = 0;
+            launchFileTime_.dwHighDateTime = 0;
+            launchTickMs_ = 0;
             status_ = RealGta6StatusSnapshot{};
             status_.phase = RealGta6Phase::WakingPs5;
             status_.phaseKey = "waking";
@@ -560,12 +597,33 @@ public:
     void MarkStreamEnded() {
         sessionActive_.store(false);
         cancelWorker_.store(true);
+        Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
+
+        ULONGLONG launchedAt = 0;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            launchedAt = launchTickMs_;
+        }
+        bool endedVeryEarly = (launchedAt > 0 && (GetTickCount64() - launchedAt) < 8000ULL && !chiakiConnectedFlag_.load());
+        std::string earlyDiag;
+        if (endedVeryEarly) {
+            earlyDiag = BuildChiakiDiagnosticError(
+                "PS5 Remote Play session closed immediately after starting. "
+                "Verify Enable Remote Play is ON in PS5 Settings and no other Remote Play device is connected.");
+        }
+
         std::lock_guard<std::mutex> lk(mu_);
         status_.stats.active = false;
         status_.stats.connected = false;
-        if (status_.phase == RealGta6Phase::Streaming ||
-            status_.phase == RealGta6Phase::ConnectingStream ||
-            status_.phase == RealGta6Phase::LaunchingChiaki) {
+        if (endedVeryEarly && !earlyDiag.empty()) {
+            status_.phase = RealGta6Phase::Error;
+            status_.phaseKey = "error";
+            status_.message = "PS5 Remote Play session closed before streaming started.";
+            status_.error = earlyDiag;
+            status_.progress = 0.0f;
+        } else if (status_.phase == RealGta6Phase::Streaming ||
+                   status_.phase == RealGta6Phase::ConnectingStream ||
+                   status_.phase == RealGta6Phase::LaunchingChiaki) {
             status_.phase = RealGta6Phase::Idle;
             status_.phaseKey = "idle";
             status_.message.clear();
@@ -577,11 +635,15 @@ public:
         sessionActive_.store(false);
         cancelWorker_.store(true);
         Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
+        std::string diagErr = BuildChiakiDiagnosticError(err);
+        if (onLog_ && !diagErr.empty()) {
+            onLog_("[REALGTA6] Connection error: " + diagErr);
+        }
         std::lock_guard<std::mutex> lk(mu_);
         status_.phase = RealGta6Phase::Error;
         status_.phaseKey = "error";
-        status_.message = "Could not embed PS5 Remote Play window inside ViceBox X.";
-        status_.error = err;
+        status_.message = "Could not connect PS5 Remote Play inside ViceBox X.";
+        status_.error = diagErr;
         status_.progress = 0.0f;
         status_.stats.active = false;
         status_.stats.connected = false;
@@ -707,19 +769,164 @@ private:
         return !cancelWorker_.load();
     }
 
+    static bool IsSafeDiagnosticLine(const std::string& low) {
+        return low.find("rp-registkey") == std::string::npos &&
+               low.find("rp_regist_key") == std::string::npos &&
+               low.find("morning") == std::string::npos &&
+               low.find("rp_key") == std::string::npos &&
+               low.find("account_id") == std::string::npos;
+    }
+
+    static std::string TrimLine(const std::string& s) {
+        size_t a = 0;
+        while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+        size_t b = s.size();
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+        return s.substr(a, b - a);
+    }
+
+    static std::string ReadLatestChiakiSessionLogError(FILETIME minFileTime) {
+        // chiaki-ng writes sanitized session logs to %APPDATA%\Chiaki\Chiaki\log\chiaki_session_*.log
+        // (and on some Qt configs %LOCALAPPDATA%\Chiaki\Chiaki\log\). Scan both for the newest log
+        // created at or after chiaki.exe launch and extract the most specific [E] error line.
+        const int folders[2] = { CSIDL_APPDATA, CSIDL_LOCAL_APPDATA };
+        std::wstring newestPath;
+        ULONGLONG newestTime = 0;
+        ULONGLONG minTime = (static_cast<ULONGLONG>(minFileTime.dwHighDateTime) << 32) |
+                            static_cast<ULONGLONG>(minFileTime.dwLowDateTime);
+        // Allow 3s filesystem timestamp granularity tolerance
+        ULONGLONG cutoff = (minTime > 30000000ULL) ? (minTime - 30000000ULL) : 0ULL;
+
+        for (int csidl : folders) {
+            wchar_t baseDir[MAX_PATH]{};
+            if (!SUCCEEDED(SHGetFolderPathW(nullptr, csidl, nullptr, SHGFP_TYPE_CURRENT, baseDir))) continue;
+            std::wstring logDir = std::wstring(baseDir) + L"\\Chiaki\\Chiaki\\log";
+            std::wstring pattern = logDir + L"\\chiaki_session_*.log";
+            WIN32_FIND_DATAW fd{};
+            HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
+            if (hFind == INVALID_HANDLE_VALUE) continue;
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                ULONGLONG ft = (static_cast<ULONGLONG>(fd.ftLastWriteTime.dwHighDateTime) << 32) |
+                               static_cast<ULONGLONG>(fd.ftLastWriteTime.dwLowDateTime);
+                if (ft >= cutoff && ft >= newestTime) {
+                    newestTime = ft;
+                    newestPath = logDir + L"\\" + fd.cFileName;
+                }
+            } while (FindNextFileW(hFind, &fd));
+            FindClose(hFind);
+        }
+
+        if (newestPath.empty()) return "";
+
+        // MSVC std::ifstream accepts wide wchar_t* paths natively (works for non-ASCII Windows usernames)
+        std::ifstream ifs(newestPath.c_str(), std::ios::in);
+        if (!ifs.is_open()) return "";
+
+        std::string bestErr;
+        std::string line;
+        while (std::getline(ifs, line)) {
+            std::string trimmed = TrimLine(line);
+            if (trimmed.empty()) continue;
+            std::string low = ps5_proto::ToLowerAsciiStr(trimmed);
+            if (!IsSafeDiagnosticLine(low)) continue;
+            if (trimmed.find("] [E] ") != std::string::npos ||
+                low.find("failed") != std::string::npos ||
+                low.find("rejected") != std::string::npos ||
+                low.find("application reason") != std::string::npos ||
+                low.find("quit reason") != std::string::npos ||
+                low.find("error") != std::string::npos) {
+                // Strip leading timestamp "[2026-... ] [E] " for compact UI display
+                size_t tagPos = trimmed.find("] [E] ");
+                if (tagPos != std::string::npos) {
+                    bestErr = TrimLine(trimmed.substr(tagPos + 6));
+                } else {
+                    size_t closeBr = trimmed.rfind("] ");
+                    bestErr = (closeBr != std::string::npos && closeBr + 2 < trimmed.size())
+                              ? TrimLine(trimmed.substr(closeBr + 2))
+                              : trimmed;
+                }
+            }
+        }
+        if (bestErr.size() > 220) bestErr = bestErr.substr(0, 217) + "...";
+        return bestErr;
+    }
+
+    std::string BuildChiakiDiagnosticError(const std::string& fallbackMsg) const {
+        std::string capturedErr;
+        std::string lastLine;
+        FILETIME ft{};
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            capturedErr = lastChiakiError_;
+            if (!recentChiakiLines_.empty()) lastLine = recentChiakiLines_.back();
+            ft = launchFileTime_;
+        }
+
+        std::string logFileErr = ReadLatestChiakiSessionLogError(ft);
+        std::string specific = !logFileErr.empty() ? logFileErr : (!capturedErr.empty() ? capturedErr : lastLine);
+
+        DWORD exitCode = 0;
+        bool hasExit = (devCtrl_ && devCtrl_->QueryTargetExitCode(exitCode) && exitCode != STILL_ACTIVE);
+
+        if (!specific.empty()) {
+            std::string low = ps5_proto::ToLowerAsciiStr(specific);
+            std::string hint;
+            if (low.find("in use") != std::string::npos || low.find("already") != std::string::npos ||
+                low.find("0x80108b09") != std::string::npos) {
+                hint = " Another Remote Play client is already connected to your PS5 — close it and retry.";
+            } else if (low.find("0x80108b02") != std::string::npos || low.find("invalid") != std::string::npos ||
+                       low.find("regist") != std::string::npos || low.find("auth") != std::string::npos ||
+                       low.find("403") != std::string::npos || low.find("401") != std::string::npos) {
+                hint = " Try clicking 'Unpair / Change PS5' and pairing again with a fresh 8-digit PIN on your PS5.";
+            } else if (low.find("timeout") != std::string::npos || low.find("unreachable") != std::string::npos ||
+                       low.find("refused") != std::string::npos) {
+                hint = " Verify Enable Remote Play is ON in PS5 Settings and Windows Firewall allows chiaki.exe.";
+            }
+            return "chiaki-ng: " + specific + hint;
+        }
+        if (hasExit && exitCode != 0) {
+            char hexBuf[32]{};
+            std::snprintf(hexBuf, sizeof(hexBuf), "0x%08lX", static_cast<unsigned long>(exitCode));
+            return fallbackMsg + " (chiaki.exe exited with code " + std::string(hexBuf) + ")";
+        }
+        return fallbackMsg;
+    }
+
     void ParseChiakiLogLine(const std::string& line) {
-        std::string low = ps5_proto::ToLowerAsciiStr(line);
+        std::string trimmed = TrimLine(line);
+        if (trimmed.empty()) return;
+        std::string low = ps5_proto::ToLowerAsciiStr(trimmed);
+
+        if (IsSafeDiagnosticLine(low)) {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (recentChiakiLines_.size() >= 24) {
+                recentChiakiLines_.erase(recentChiakiLines_.begin());
+            }
+            recentChiakiLines_.push_back(trimmed.substr(0, 200));
+            if (trimmed.find("[E]") != std::string::npos ||
+                low.find("error") != std::string::npos ||
+                low.find("failed") != std::string::npos ||
+                low.find("rejected") != std::string::npos ||
+                low.find("quit reason") != std::string::npos ||
+                low.find("application reason") != std::string::npos ||
+                low.find("not found") != std::string::npos) {
+                lastChiakiError_ = trimmed.substr(0, 200);
+            }
+        }
+
         if (low.find("stream session started") != std::string::npos ||
             low.find("ctrl connected") != std::string::npos ||
             low.find("takion connected") != std::string::npos ||
-            low.find("video decoder") != std::string::npos) {
+            low.find("video decoder") != std::string::npos ||
+            low.find("session started") != std::string::npos) {
             chiakiConnectedFlag_.store(true);
             std::lock_guard<std::mutex> lk(mu_);
             status_.stats.connected = true;
         }
         size_t plPos = low.find("packet loss");
         if (plPos != std::string::npos) {
-            const char* p = line.c_str() + plPos;
+            const char* p = trimmed.c_str() + plPos;
             while (*p && !std::isdigit(static_cast<unsigned char>(*p))) ++p;
             if (*p) {
                 double val = std::strtod(p, nullptr);
@@ -731,7 +938,7 @@ private:
         }
         size_t flPos = low.find("frames lost");
         if (flPos != std::string::npos) {
-            const char* p = line.c_str() + flPos;
+            const char* p = trimmed.c_str() + flPos;
             while (*p && !std::isdigit(static_cast<unsigned char>(*p))) ++p;
             if (*p) {
                 int fl = std::atoi(p);
@@ -739,12 +946,12 @@ private:
                 status_.stats.framesLost = std::max(status_.stats.framesLost, fl);
             }
         }
-        if (onLog_ && (low.find("error") != std::string::npos || low.find("quit") != std::string::npos ||
-                       low.find("decoder") != std::string::npos || low.find("connected") != std::string::npos)) {
-            if (low.find("regist") == std::string::npos && low.find("morning") == std::string::npos &&
-                low.find("account") == std::string::npos) {
-                onLog_("[CHIAKI] " + line.substr(0, 140));
-            }
+        if (onLog_ && IsSafeDiagnosticLine(low) &&
+            (trimmed.find("[E]") != std::string::npos || trimmed.find("[W]") != std::string::npos ||
+             low.find("error") != std::string::npos || low.find("failed") != std::string::npos ||
+             low.find("quit") != std::string::npos || low.find("decoder") != std::string::npos ||
+             low.find("connected") != std::string::npos || low.find("reason") != std::string::npos)) {
+            onLog_("[CHIAKI] " + trimmed.substr(0, 180));
         }
     }
 
@@ -770,20 +977,23 @@ private:
         }
         if (cancelWorker_.load()) return;
 
-        // STEP 2: Probe PS5 on LAN; automatically wake from Rest Mode if standby
+        // STEP 2: Probe PS5 on LAN with Wi-Fi-friendly timeout; wake from Rest Mode if standby
         SetPhase(RealGta6Phase::WakingPs5, "waking",
                  "Reaching " + creds.serverNickname + " (" + creds.ps5Ip + ") on your home network...", 0.38f);
 
         Ps5DiscoveredHost probe{};
         std::string probeErr;
-        if (!ps5_proto::ProbePs5Host(creds.ps5Ip, probe, probeErr, 1800)) {
-            std::string wakeErr;
-            ps5_proto::WakePs5Host(creds.ps5Ip, creds.rpRegistKey, wakeErr);
-            SleepCancelable(2000);
-            if (!ps5_proto::ProbePs5Host(creds.ps5Ip, probe, probeErr, 2000)) {
-                sessionActive_.store(false);
-                SetPhase(RealGta6Phase::Error, "error", "PS5 not reachable on local network.", 0.0f, probeErr);
-                return;
+        if (!ps5_proto::ProbePs5Host(creds.ps5Ip, probe, probeErr, 3500)) {
+            // Second LAN probe before attempting wake (handles high-jitter Wi-Fi cleanly)
+            if (!ps5_proto::ProbePs5Host(creds.ps5Ip, probe, probeErr, 3500)) {
+                std::string wakeErr;
+                ps5_proto::WakePs5Host(creds.ps5Ip, creds.rpRegistKey, wakeErr);
+                SleepCancelable(2000);
+                if (!ps5_proto::ProbePs5Host(creds.ps5Ip, probe, probeErr, 3500)) {
+                    sessionActive_.store(false);
+                    SetPhase(RealGta6Phase::Error, "error", "PS5 not reachable on local network.", 0.0f, probeErr);
+                    return;
+                }
             }
         }
 
@@ -798,11 +1008,11 @@ private:
                 return;
             }
             bool awake = false;
-            for (int attempt = 0; attempt < 18 && !cancelWorker_.load(); ++attempt) {
+            for (int attempt = 0; attempt < 20 && !cancelWorker_.load(); ++attempt) {
                 SleepCancelable(1400);
                 Ps5DiscoveredHost p2{};
                 std::string pe;
-                if (ps5_proto::ProbePs5Host(creds.ps5Ip, p2, pe, 1000) && p2.state == Ps5PowerState::Ready) {
+                if (ps5_proto::ProbePs5Host(creds.ps5Ip, p2, pe, 1600) && p2.state == Ps5PowerState::Ready) {
                     probe = p2;
                     awake = true;
                     break;
@@ -826,7 +1036,7 @@ private:
             status_.stats.runningApp = probe.runningAppName;
         }
 
-        // STEP 3: Write isolated OpenGL windowed profile & launch unmodified chiaki.exe
+        // STEP 3: Write isolated Qt 6 @ByteArray-encoded OpenGL windowed profile & launch chiaki.exe
         SetPhase(RealGta6Phase::LaunchingChiaki, "launching",
                  "Launching official chiaki-ng v1.10.1 (" +
                  std::string((cfg.res1080p || cfg.supersample720p) ? "1080p" : "720p") +
@@ -839,44 +1049,55 @@ private:
             return;
         }
 
+        {
+            FILETIME nowFt{};
+            GetSystemTimeAsFileTime(&nowFt);
+            std::lock_guard<std::mutex> lk(mu_);
+            launchFileTime_ = nowFt;
+            launchTickMs_ = GetTickCount64();
+        }
+
         std::string chiakiExeUtf8 = WideToUtf8Local(chiakiExeW);
         // Official chiaki-ng v1.10.1 CLI: --opengl avoids Vulkan swapchain crash/relaunch when embedded!
         std::string cliArgs = "--profile vicebox_gta6 --opengl --exit-app-on-stream-exit stream \"" +
                               creds.serverNickname + "\" " + creds.ps5Ip;
 
         std::string launchErr;
+        // suppressDevTools = true so Dev Overlay / Fake FPS Limiter NEVER touch or suspend chiaki.exe!
         if (!devCtrl_->LaunchExeWithArgs(
                 chiakiExeUtf8, cliArgs, launchErr, /*forEmbed=*/true,
-                [this](const std::string& line) { ParseChiakiLogLine(line); })) {
+                [this](const std::string& line) { ParseChiakiLogLine(line); },
+                /*suppressDevTools=*/true)) {
             Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
             sessionActive_.store(false);
             SetPhase(RealGta6Phase::Error, "error", "Failed to start chiaki-ng.", 0.0f, launchErr);
             return;
         }
 
-        if (onLog_) onLog_("[REALGTA6] Spawned official chiaki.exe v1.10.1 (--opengl, windowed, embedding directly inside ViceBox X).");
+        if (onLog_) onLog_("[REALGTA6] Spawned official chiaki.exe v1.10.1 (--opengl, Qt6 @ByteArray profile, dev-tools suppressed).");
 
         // Tell main Win32 UI thread to dock chiaki.exe directly INSIDE the ViceBox X window!
         pendingAttach_.store(true);
 
-        // STEP 4: Wait until EmbeddedExeHost docks chiaki.exe into ViceBox X, then stream live!
+        // STEP 4: Wait until EmbeddedExeHost docks chiaki.exe into ViceBox X, then scrub registry!
+        // IMPORTANT: Do NOT scrub HKCU\Software\Chiaki\Chiaki-vicebox_gta6\registered_hosts on a blind
+        // short timer — cold-start / Defender-scanned chiaki.exe may take >3s before reading QSettings!
         SetPhase(RealGta6Phase::ConnectingStream, "connecting",
-                 "Docking live PS5 screen directly inside ViceBox X window...", 0.84f);
+                 "Authenticating & docking live PS5 screen directly inside ViceBox X window...", 0.84f);
 
         ULONGLONG waitStart = GetTickCount64();
-        bool scrubbedCreds = false;
-        while (!cancelWorker_.load() && (GetTickCount64() - waitStart) < 22000ULL) {
+        while (!cancelWorker_.load() && (GetTickCount64() - waitStart) < 25000ULL) {
             if (!devCtrl_->IsTargetAlive()) {
+                // Give pipeThread_ & chiaki-ng session log file 300ms to flush the exact error reason
+                Sleep(300);
                 Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
                 sessionActive_.store(false);
-                SetPhase(RealGta6Phase::Error, "error", "chiaki-ng closed before connecting to your PS5.", 0.0f,
-                         "PS5 rejected the Remote Play session or another Remote Play client is already connected. "
-                         "Verify Enable Remote Play is ON in PS5 Settings and try connecting again.");
+                std::string diagErr = BuildChiakiDiagnosticError(
+                    "PS5 rejected the Remote Play session or another Remote Play client is already connected. "
+                    "Verify Enable Remote Play is ON in PS5 Settings and try connecting again.");
+                if (onLog_) onLog_("[REALGTA6] chiaki-ng exited early: " + diagErr);
+                SetPhase(RealGta6Phase::Error, "error", "chiaki-ng closed before connecting to your PS5.", 0.0f, diagErr);
                 return;
-            }
-            if (!scrubbedCreds && (GetTickCount64() - waitStart) > 2500ULL) {
-                Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
-                scrubbedCreds = true;
             }
             if (exeHost_->IsEmbedded()) {
                 break;
@@ -884,17 +1105,25 @@ private:
             SleepCancelable(150);
         }
 
-        if (!scrubbedCreds) {
+        if (cancelWorker_.load()) {
             Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
-        }
-        if (cancelWorker_.load()) return;
-
-        if (!exeHost_->IsEmbedded()) {
-            sessionActive_.store(false);
-            SetPhase(RealGta6Phase::Error, "error", "Timed out embedding PS5 Remote Play window.", 0.0f,
-                     "chiaki-ng did not open a stream window within 22s. Check Windows Firewall and verify your PS5 is unlocked.");
             return;
         }
+
+        if (!exeHost_->IsEmbedded()) {
+            Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
+            sessionActive_.store(false);
+            std::string diagErr = BuildChiakiDiagnosticError(
+                "chiaki-ng did not open a stream window within 25s. Check Windows Firewall and verify your PS5 is unlocked.");
+            SetPhase(RealGta6Phase::Error, "error", "Timed out embedding PS5 Remote Play window.", 0.0f, diagErr);
+            return;
+        }
+
+        // Stream window is docked and chiaki-ng has already loaded registered_hosts into memory;
+        // wait 1s grace then scrub the ephemeral registry keys while keeping the live session running.
+        SleepCancelable(1000);
+        Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
+        if (cancelWorker_.load()) return;
 
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -935,7 +1164,7 @@ private:
                 lastPingMs = nowMs;
                 Ps5DiscoveredHost p{};
                 std::string pe;
-                if (ps5_proto::ProbePs5Host(creds.ps5Ip, p, pe, 450)) {
+                if (ps5_proto::ProbePs5Host(creds.ps5Ip, p, pe, 1200)) {
                     rttMs = p.rttMs;
                     appName = p.runningAppName;
                 }
@@ -962,6 +1191,10 @@ private:
     Ps5Credentials creds_;
     RealGta6Settings activeSettings_;
     RealGta6StatusSnapshot status_;
+    std::string lastChiakiError_;
+    std::vector<std::string> recentChiakiLines_;
+    FILETIME launchFileTime_{};
+    ULONGLONG launchTickMs_ = 0;
 
     std::atomic<bool> cancelWorker_{false};
     std::atomic<bool> pendingAttach_{false};
