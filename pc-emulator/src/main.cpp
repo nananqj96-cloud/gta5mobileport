@@ -4073,18 +4073,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         prevAltDown = altDown;
         prevEscDown = escDown;
 
-        // Live in-game Minecraft Mouse Sensitivity hotkeys: [ (-10%) and ] (+10%)!
+        // Live in-game Mouse Sensitivity hotkeys: [ (-10%) and ] (+10%)!
         bool brkLDown = ((GetAsyncKeyState(VK_OEM_4) & 0x8000) != 0);
         bool brkRDown = ((GetAsyncKeyState(VK_OEM_6) & 0x8000) != 0);
         if (winFocused && inRealGta6Context && !io.WantTextInput && !overlayUi.IsRebinding()) {
             if (brkLDown && !prevBrkLDown) {
-                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens - 0.15f, 0.10f, 8.00f);
+                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens - 0.10f, 0.10f, 6.00f);
                 overlayCfg.Save();
                 char sb[64]{};
                 std::snprintf(sb, sizeof(sb), "Mouse Sensitivity: %.0f%%  (Use [ / ] or [U] Menu)", overlayCfg.mouseMasterSens * 100.0f);
                 app.ShowToast(sb, Palette::NebulaViolet);
             } else if (brkRDown && !prevBrkRDown) {
-                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens + 0.15f, 0.10f, 8.00f);
+                overlayCfg.mouseMasterSens = std::clamp(overlayCfg.mouseMasterSens + 0.10f, 0.10f, 6.00f);
                 overlayCfg.Save();
                 char sb[64]{};
                 std::snprintf(sb, sizeof(sb), "Mouse Sensitivity: %.0f%%  (Use [ / ] or [U] Menu)", overlayCfg.mouseMasterSens * 100.0f);

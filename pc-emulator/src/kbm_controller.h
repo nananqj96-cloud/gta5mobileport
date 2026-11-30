@@ -358,14 +358,12 @@ public:
                 hasLastAbs_ = true;
             }
             if (dx != 0.0f || dy != 0.0f) {
+                // Guard against bogus cursor-teleport spikes (e.g. RDP/monitor switch) while preserving fast flicks
+                dx = std::clamp(dx, -480.0f, 480.0f);
+                dy = std::clamp(dy, -480.0f, 480.0f);
                 const double tMs = NowQpcMs();
                 std::lock_guard<std::mutex> lk(sampleMu_);
-                // Instant direction-reversal purge: zero out opposite-sign older samples for crisp 0ms flicks!
-                for (auto& s : samples_) {
-                    if (s.timeMs <= 0.0) continue;
-                    if (dx != 0.0f && s.dx * dx < 0.0f) s.dx = 0.0f;
-                    if (dy != 0.0f && s.dy * dy < 0.0f) s.dy = 0.0f;
-                }
+                // Preserve natural signed deltas (never wipe opposite-sign samples — wiping creates snap cliffs!)
                 samples_[sampleHead_] = { tMs, dx, dy };
                 sampleHead_ = (sampleHead_ + 1) % kSampleRingSize;
             }
@@ -420,6 +418,10 @@ public:
     void UpdateClipRectIfLocked(const RECT& clipRect) {
         if (!mouseLocked_.load()) return;
         if (clipRect.right <= clipRect.left || clipRect.bottom <= clipRect.top) return;
+        if (clipRect.left == clipRect_.left && clipRect.top == clipRect_.top &&
+            clipRect.right == clipRect_.right && clipRect.bottom == clipRect_.bottom) {
+            return; // Avoid redundant 60Hz ClipCursor syscalls when window hasn't moved
+        }
         clipRect_ = clipRect;
         int cx = (clipRect_.left + clipRect_.right) / 2;
         int cy = (clipRect_.top + clipRect_.bottom) / 2;
@@ -593,14 +595,29 @@ private:
     }
 
     void InputLoop() {
-        // 500 Hz (2ms) True Minecraft-Feel Sliding-Window Mouse-to-Stick Translator!
-        // Polling-rate independent across 125Hz..8000Hz mice with zero jitter & zero floaty drift.
+        // 500 Hz (2ms) Adaptive Two-Stage Smooth Mouse-to-Analog Translator (v2)
+        // Raised-Cosine velocity kernel + One-Euro adaptive low-pass + progressive soft-knee curve
+        // + C1 soft saturation shoulder + output stick slew filter. Zero snappy jumps across 125Hz..8000Hz mice!
         timeBeginPeriod(1);
+        double tPrev = NowQpcMs();
+        float filtVx = 0.0f;
+        float filtVy = 0.0f;
         float smoothRx = 0.0f;
         float smoothRy = 0.0f;
+        // 60Hz frame-aligned Sigma-Delta accumulators for the zero-driver keyboard fallback
+        double lastFallbackTickMs = tPrev;
+        float sdAccumX = 0.0f;
+        float sdAccumY = 0.0f;
+
+        auto toStickByte = [](float v) -> BYTE {
+            if (std::fabs(v) < 0.002f) return 128;
+            return static_cast<BYTE>(std::clamp<long>(std::lround(128.0f + v * 127.0f), 0L, 255L));
+        };
 
         while (!stopWorker_.load()) {
             const double tNow = NowQpcMs();
+            const float dtSec = std::clamp(static_cast<float>((tNow - tPrev) * 0.001), 0.0005f, 0.025f);
+            tPrev = tNow;
 
             RealGta6OverlayConfig cfg;
             bool live = false;
@@ -613,7 +630,9 @@ private:
             }
 
             if (!live || !cfg.kbmEnabled) {
+                filtVx = filtVy = 0.0f;
                 smoothRx = smoothRy = 0.0f;
+                sdAccumX = sdAccumY = 0.0f;
                 Sleep(16);
                 continue;
             }
@@ -658,16 +677,15 @@ private:
             float lLen = std::sqrt(lx * lx + ly * ly);
             if (lLen > 1.0f) { lx /= lLen; ly /= lLen; }
 
-            // 500 Hz Sliding-Window Mouse Displacement Translator (XIM / reWASD / Minecraft 1:1 style!)
-            // Sums all raw HID mouse counts inside the last W ms with a silky raised-cosine tail fade.
-            // Produces 100% identical smoothness on 125Hz, 250Hz, 500Hz, 1000Hz & 4000Hz mice!
+            // Two-Stage Continuous Velocity -> Smooth Progressive Analog Stick Translator
             const bool aiming = pressed[static_cast<int>(PadAction::L2)];
             const float ads = aiming ? cfg.mouseAdsMult : 1.0f;
 
             if (activeInput && mouseLocked_.load()) {
-                const double winMs = 16.0 + static_cast<double>(std::clamp(cfg.mouseSmoothing, 0.0f, 0.65f)) * 32.0;
-                const double flatMs = winMs * 0.55;
-                const double tailMs = winMs - flatMs;
+                const float sm = std::clamp(cfg.mouseSmoothing, 0.0f, 1.0f);
+                // Stage 1: Full raised-cosine window (C1 smooth to 0 at boundary — zero cliff drops!)
+                const double winMs = 22.0 + static_cast<double>(sm) * 42.0; // 22ms .. 64ms (default ~34.6ms)
+                const float effWindowSec = static_cast<float>(0.5 * winMs * 0.001);
 
                 float sumX = 0.0f;
                 float sumY = 0.0f;
@@ -677,53 +695,92 @@ private:
                         if (s.timeMs <= 0.0) continue;
                         double age = tNow - s.timeMs;
                         if (age < 0.0 || age > winMs) continue;
-                        float w = 1.0f;
-                        if (age > flatMs && tailMs > 0.01) {
-                            float u = static_cast<float>((age - flatMs) / tailMs);
-                            w = 0.5f * (1.0f + std::cos(3.14159265f * u));
-                        }
+                        float u = static_cast<float>(age / winMs);
+                        float w = 0.5f * (1.0f + std::cos(3.14159265f * u));
                         sumX += s.dx * w;
                         sumY += s.dy * w;
                     }
                 }
                 if (cfg.mouseInvertY) sumY = -sumY;
 
-                // Normalize weighted integral to exact equivalent raw pixels per 60Hz frame (16.667ms)
-                const float effAreaMs = static_cast<float>(flatMs + 0.5 * tailMs);
-                const float pxPerFrameX = sumX * (16.667f / std::max(6.0f, effAreaMs));
-                const float pxPerFrameY = sumY * (16.667f / std::max(6.0f, effAreaMs));
+                // True physical mouse velocity in HID counts per second (100% polling-rate independent!)
+                const float rawVx = sumX / std::max(0.006f, effWindowSec);
+                const float rawVy = sumY / std::max(0.006f, effWindowSec);
+                const float rawSpeed = std::sqrt(rawVx * rawVx + rawVy * rawVy);
 
-                const float master = std::clamp(cfg.mouseMasterSens, 0.10f, 8.00f);
-                const float nx = (pxPerFrameX * master * cfg.mouseSensX * ads) / 28.0f;
-                const float ny = (pxPerFrameY * master * cfg.mouseSensY * ads) / 28.0f;
+                // Stage 2: Adaptive One-Euro-style velocity filter
+                // Slow micro-aim gets steadier damping; fast sweeps track cleanly; release settles smoothly!
+                const float baseTau = 0.008f + sm * 0.036f; // ~18.8ms at default sm=0.30
+                float tauVel = baseTau;
+                if (rawSpeed < 25.0f) {
+                    tauVel = 0.012f + sm * 0.028f; // Smooth natural thumb release (zero abrupt snap-to-0!)
+                } else {
+                    float speedT = std::clamp((rawSpeed - 250.0f) / 2200.0f, 0.0f, 1.0f);
+                    tauVel = baseTau * (1.35f - 0.80f * speedT); // 1.35x steady on micro-aim -> 0.55x on flicks
+                }
+                const float alphaV = 1.0f - std::exp(-dtSec / std::max(0.003f, tauVel));
+                filtVx += (rawVx - filtVx) * alphaV;
+                filtVy += (rawVy - filtVy) * alphaV;
+                if (rawSpeed < 1.5f && (filtVx * filtVx + filtVy * filtVy) < 2.25f) {
+                    filtVx = 0.0f;
+                    filtVy = 0.0f;
+                }
+
+                // Stage 3: Calibrated proportional mapping (full slow -> medium -> fast range, zero 0->50% snap!)
+                // 3400 counts/sec (~57 px/frame at 60Hz) = full 1.0 stick at Master Sens 100%
+                const float master = std::clamp(cfg.mouseMasterSens, 0.10f, 6.00f);
+                constexpr float kFullStickCps = 3400.0f;
+                const float nx = (filtVx * master * cfg.mouseSensX * ads) / kFullStickCps;
+                const float ny = (filtVy * master * cfg.mouseSensY * ads) / kFullStickCps;
                 const float mag = std::sqrt(nx * nx + ny * ny);
 
-                if (mag > 0.004f) {
-                    // Smooth micro-ramp clears hand-tremor noise while jumping cleanly past GTA's ~20% deadzone
-                    float tRamp = std::clamp((mag - 0.004f) / 0.028f, 0.0f, 1.0f);
-                    float smoothRamp = tRamp * tRamp * (3.0f - 2.0f * tRamp);
-                    float dz = std::clamp(cfg.mouseDeadzone, 0.0f, 0.38f) * smoothRamp;
-                    float curveExp = std::clamp(cfg.mouseCurve, 0.35f, 1.25f);
-                    float curved = std::pow(std::min(mag, 1.0f), curveExp);
-                    float outMag = std::min(1.0f, dz + (1.0f - dz) * curved);
-                    smoothRx = std::clamp((nx / mag) * outMag, -1.0f, 1.0f);
-                    smoothRy = std::clamp((ny / mag) * outMag, -1.0f, 1.0f);
-                } else {
+                float targetRx = 0.0f;
+                float targetRy = 0.0f;
+                if (mag > 0.003f) {
+                    // Progressive smoothstep anti-deadzone ramp over [0.003 .. 0.090]:
+                    // Clears console ~12% deadzone smoothly on deliberate micro-aim without snapping!
+                    float tDz = std::clamp((mag - 0.003f) / 0.087f, 0.0f, 1.0f);
+                    float smoothDz = tDz * tDz * (3.0f - 2.0f * tDz);
+                    float effDz = std::clamp(cfg.mouseDeadzone, 0.0f, 0.35f) * smoothDz;
+
+                    // C1-continuous soft saturation shoulder above 0.75 (smooth glide to 1.0 on fast flicks!)
+                    float softMag = (mag <= 0.75f)
+                        ? mag
+                        : (0.75f + 0.25f * std::tanh((mag - 0.75f) * 4.0f));
+
+                    // Progressive response curve (1.0=linear, 1.15=silky micro-aim, >1.3=precision, <1.0=snappier)
+                    float curveExp = std::clamp(cfg.mouseCurve, 0.50f, 2.00f);
+                    float curved = std::pow(std::clamp(softMag, 0.0f, 1.0f), curveExp);
+                    float outMag = std::clamp(effDz + (1.0f - effDz) * curved, 0.0f, 1.0f);
+                    targetRx = (nx / mag) * outMag;
+                    targetRy = (ny / mag) * outMag;
+                }
+
+                // Stage 4: Light output stick slew filter removes residual step edges
+                const float tauOut = 0.006f + sm * 0.018f; // ~11.4ms at default sm=0.30
+                const float alphaO = 1.0f - std::exp(-dtSec / std::max(0.003f, tauOut));
+                smoothRx += (targetRx - smoothRx) * alphaO;
+                smoothRy += (targetRy - smoothRy) * alphaO;
+                if (targetRx == 0.0f && targetRy == 0.0f && (smoothRx * smoothRx + smoothRy * smoothRy) < 0.000016f) {
                     smoothRx = 0.0f;
                     smoothRy = 0.0f;
                 }
+                smoothRx = std::clamp(smoothRx, -1.0f, 1.0f);
+                smoothRy = std::clamp(smoothRy, -1.0f, 1.0f);
             } else {
+                filtVx = filtVy = 0.0f;
                 smoothRx = smoothRy = 0.0f;
+                sdAccumX = sdAccumY = 0.0f;
             }
 
             // Submit to active backend!
             if (useViGEm) {
                 ReleaseAllChiakiKeys();
                 vigem_proto::Ds4Report rep{};
-                rep.bThumbLX = static_cast<BYTE>(std::clamp(static_cast<int>(128.0f + lx * 127.0f), 0, 255));
-                rep.bThumbLY = static_cast<BYTE>(std::clamp(static_cast<int>(128.0f + ly * 127.0f), 0, 255));
-                rep.bThumbRX = static_cast<BYTE>(std::clamp(static_cast<int>(128.0f + smoothRx * 127.0f), 0, 255));
-                rep.bThumbRY = static_cast<BYTE>(std::clamp(static_cast<int>(128.0f + smoothRy * 127.0f), 0, 255));
+                rep.bThumbLX = toStickByte(lx);
+                rep.bThumbLY = toStickByte(ly);
+                rep.bThumbRX = toStickByte(smoothRx);
+                rep.bThumbRY = toStickByte(smoothRy);
                 rep.bTriggerL = pressed[static_cast<int>(PadAction::L2)] ? 255 : 0;
                 rep.bTriggerR = pressed[static_cast<int>(PadAction::R2)] ? 255 : 0;
 
@@ -759,8 +816,8 @@ private:
                 if (pressed[static_cast<int>(PadAction::PsButton)]) rep.bSpecial |= vigem_proto::DS4_PS;
                 vigem_.SubmitReport(rep);
             } else if (ch && IsWindow(ch)) {
-                // Built-In Zero-Driver Fallback: 60Hz Sub-Frame Proportional Duty Modulator
-                // (Proportional turning speed even before installing ViGEmBus!)
+                // Built-In Zero-Driver Fallback: 60Hz Frame-Aligned Sigma-Delta Modulator
+                // Holds each pulse for a full 16.67ms PS5 frame so chiaki-ng never aliases or snaps!
                 for (int i = 0; i < kPadActionCount; ++i) {
                     if (pressed[i] != prevChiakiDown_[i]) {
                         PostChiakiKey(ch, GetPadActionMeta(static_cast<PadAction>(i)).chiakiVk, pressed[i]);
@@ -768,21 +825,30 @@ private:
                     }
                 }
 
-                const float phase = static_cast<float>(std::fmod(tNow, 16.667) / 16.667);
-                const float ax = std::fabs(smoothRx);
-                const float ay = std::fabs(smoothRy);
-                bool activeX = (ax > 0.08f) && (ax >= 0.88f || phase < ax);
-                bool activeY = (ay > 0.08f) && (ay >= 0.88f || phase < ay);
+                if ((tNow - lastFallbackTickMs) >= 16.667) {
+                    lastFallbackTickMs = tNow;
 
-                bool rsR = activeX && (smoothRx > 0.0f);
-                bool rsL = activeX && (smoothRx < 0.0f);
-                bool rsD = activeY && (smoothRy > 0.0f);
-                bool rsU = activeY && (smoothRy < 0.0f);
+                    bool rsR = false, rsL = false, rsD = false, rsU = false;
+                    if (std::fabs(smoothRx) < 0.045f) {
+                        sdAccumX = 0.0f;
+                    } else {
+                        sdAccumX = std::clamp(sdAccumX + smoothRx, -1.25f, 1.25f);
+                        if (sdAccumX >= 0.50f)       { rsR = true; sdAccumX -= 1.0f; }
+                        else if (sdAccumX <= -0.50f) { rsL = true; sdAccumX += 1.0f; }
+                    }
+                    if (std::fabs(smoothRy) < 0.045f) {
+                        sdAccumY = 0.0f;
+                    } else {
+                        sdAccumY = std::clamp(sdAccumY + smoothRy, -1.25f, 1.25f);
+                        if (sdAccumY >= 0.50f)       { rsD = true; sdAccumY -= 1.0f; }
+                        else if (sdAccumY <= -0.50f) { rsU = true; sdAccumY += 1.0f; }
+                    }
 
-                if (rsR != prevRsRight_) { PostChiakiKey(ch, kChiakiRsRightVk, rsR); prevRsRight_ = rsR; }
-                if (rsL != prevRsLeft_)  { PostChiakiKey(ch, kChiakiRsLeftVk,  rsL); prevRsLeft_  = rsL; }
-                if (rsD != prevRsDown_)  { PostChiakiKey(ch, kChiakiRsDownVk,  rsD); prevRsDown_  = rsD; }
-                if (rsU != prevRsUp_)    { PostChiakiKey(ch, kChiakiRsUpVk,    rsU); prevRsUp_    = rsU; }
+                    if (rsR != prevRsRight_) { PostChiakiKey(ch, kChiakiRsRightVk, rsR); prevRsRight_ = rsR; }
+                    if (rsL != prevRsLeft_)  { PostChiakiKey(ch, kChiakiRsLeftVk,  rsL); prevRsLeft_  = rsL; }
+                    if (rsD != prevRsDown_)  { PostChiakiKey(ch, kChiakiRsDownVk,  rsD); prevRsDown_  = rsD; }
+                    if (rsU != prevRsUp_)    { PostChiakiKey(ch, kChiakiRsUpVk,    rsU); prevRsUp_    = rsU; }
+                }
             }
 
             // Publish live virtual pad telemetry for visual DualSense UI
@@ -797,8 +863,8 @@ private:
                 liveState_.pressed = pressed;
                 liveState_.usingViGEm = useViGEm;
                 liveState_.backendStatus = useViGEm
-                    ? "ViGEmBus 500Hz 360-Degree Analog Mouse (Minecraft-Smooth ACTIVE)"
-                    : "Digital Keyboard Fallback (Click 1-Click ViGEmBus for True Minecraft Mouse!)";
+                    ? "ViGEmBus 500Hz Smooth Analog Mouse (Two-Stage One-Euro LIVE)"
+                    : "60Hz Sigma-Delta Fallback (Click 1-Click ViGEmBus for True Smooth Analog!)";
             }
 
             Sleep(2);
@@ -814,7 +880,7 @@ private:
         float  dx     = 0.0f;
         float  dy     = 0.0f;
     };
-    static constexpr size_t kSampleRingSize = 256;
+    static constexpr size_t kSampleRingSize = 512;
 
     HWND hostHwnd_ = nullptr;
     LARGE_INTEGER qpf_{};

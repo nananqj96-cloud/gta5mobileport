@@ -822,20 +822,20 @@ private:
         ImGui::BeginChild("##kbm_scroll", ImVec2(0, 0), false);
 
         // Top enable + Mouse Lock + Minecraft 360 Analog Status Banner
-        if (ImGui::Checkbox("Enable Minecraft-Smooth Mouse & Keyboard", &cfg.kbmEnabled)) changed = true;
+        if (ImGui::Checkbox("Enable Smooth Mouse & Keyboard Look (v2)", &cfg.kbmEnabled)) changed = true;
         ImGui::SameLine(370.0f);
         if (ImGui::Checkbox("Click Game to Lock & Hide Cursor ([Esc] unlocks)", &cfg.kbmAutoCaptureMouse)) changed = true;
 
-        // Prominent 1-Click ViGEmBus Callout when not yet installed (explains WHY this makes turning 100% Minecraft-smooth!)
+        // Prominent 1-Click ViGEmBus Callout when not yet installed (explains WHY this makes turning 100% analog smooth!)
         if (!pad.vigemInstalled) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.07f, 0.26f, 0.92f));
             ImGui::BeginChild("##vigem_cta", ImVec2(0.0f, 64.0f), true);
             ImGui::PushFont(boldFont);
             ImGui::TextColored(ImVec4(0.76f, 0.88f, 1.0f, 1.0f),
-                               "WANT 100%% MINECRAFT-SMOOTH 360-DEGREE ANALOG MOUSE TURNING?");
+                               "RECOMMENDED FOR SILKY 360-DEGREE ANALOG MOUSE LOOK (ZERO SNAPPING):");
             ImGui::PopFont();
             ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.96f, 0.92f),
-                               "Install signed ViGEmBus v1.22.0 in 1 click (~4 sec) so Windows gives Real GTA 6 a true analog right-stick!");
+                               "Install signed ViGEmBus v1.22.0 in 1 click (~4 sec) so Real GTA 6 gets a true analog right-stick!");
             ImGui::SameLine();
             ImGui::BeginDisabled(kbm.IsInstallingViGEm());
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.24f, 0.92f, 1.0f));
@@ -852,7 +852,7 @@ private:
         } else {
             ImGui::PushFont(monoFont);
             ImGui::TextColored(ImVec4(0.24f, 0.95f, 0.66f, 1.0f),
-                               "ACTIVE: %s   [500Hz Sliding-Window Translator LIVE]", pad.backendStatus.c_str());
+                               "ACTIVE: %s", pad.backendStatus.c_str());
             ImGui::PopFont();
         }
 
@@ -860,7 +860,7 @@ private:
         ImGui::SetNextItemWidth(290.0f);
         const char* backends[3] = {
             "Auto (ViGEmBus 360 Analog if installed)",
-            "Built-In Zero-Driver Modulated Bridge",
+            "Built-In 60Hz Sigma-Delta Fallback",
             "ViGEmBus Virtual DualShock 4 (360 Analog)"
         };
         if (ImGui::Combo("Input Backend", &cfg.kbmBackend, backends, 3)) changed = true;
@@ -880,30 +880,46 @@ private:
 
         ImGui::BeginChild("##ds_visual_col", ImVec2(leftW, 0.0f), true);
         {
-            // Put Minecraft-Smooth Mouse Sensitivity RIGHT AT THE TOP so it's instant zero-scroll!
+            // Smooth Two-Stage Mouse Sensitivity & Feel Presets RIGHT AT THE TOP
             ImGui::PushFont(boldFont);
-            ImGui::TextColored(ImVec4(0.54f, 0.88f, 1.0f, 1.0f), "MINECRAFT-SMOOTH MOUSE SENSITIVITY");
+            ImGui::TextColored(ImVec4(0.54f, 0.88f, 1.0f, 1.0f), "SMOOTH ANALOG MOUSE LOOK (v2 ENGINE)");
             ImGui::PopFont();
 
             float sensPct = cfg.mouseMasterSens * 100.0f;
-            if (ImGui::SliderFloat("Master Sensitivity", &sensPct, 10.0f, 800.0f, "%.0f%%")) {
-                cfg.mouseMasterSens = std::clamp(sensPct / 100.0f, 0.10f, 8.00f);
+            if (ImGui::SliderFloat("Master Sensitivity", &sensPct, 10.0f, 600.0f, "%.0f%%")) {
+                cfg.mouseMasterSens = std::clamp(sensPct / 100.0f, 0.10f, 6.00f);
                 changed = true;
             }
-            if (ImGui::SmallButton("Slow 100%"))      { cfg.mouseMasterSens = 1.00f; changed = true; }
+            if (ImGui::SmallButton("Silky Natural")) {
+                cfg.mouseMasterSens = 1.00f; cfg.mouseSensX = 1.00f; cfg.mouseSensY = 0.85f;
+                cfg.mouseCurve = 1.12f; cfg.mouseDeadzone = 0.14f; cfg.mouseSmoothing = 0.30f;
+                changed = true;
+            }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Minecraft 180%")) { cfg.mouseMasterSens = 1.80f; changed = true; }
+            if (ImGui::SmallButton("Precision Aim")) {
+                cfg.mouseMasterSens = 0.75f; cfg.mouseSensX = 1.00f; cfg.mouseSensY = 0.80f;
+                cfg.mouseCurve = 1.30f; cfg.mouseDeadzone = 0.10f; cfg.mouseSmoothing = 0.40f;
+                changed = true;
+            }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Fast 280%"))      { cfg.mouseMasterSens = 2.80f; changed = true; }
+            if (ImGui::SmallButton("Balanced Fast")) {
+                cfg.mouseMasterSens = 1.45f; cfg.mouseSensX = 1.00f; cfg.mouseSensY = 0.90f;
+                cfg.mouseCurve = 1.05f; cfg.mouseDeadzone = 0.14f; cfg.mouseSmoothing = 0.22f;
+                changed = true;
+            }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Hyper 420%"))     { cfg.mouseMasterSens = 4.20f; changed = true; }
+            if (ImGui::SmallButton("High DPI")) {
+                cfg.mouseMasterSens = 0.55f; cfg.mouseSensX = 1.00f; cfg.mouseSensY = 0.85f;
+                cfg.mouseCurve = 1.20f; cfg.mouseDeadzone = 0.10f; cfg.mouseSmoothing = 0.32f;
+                changed = true;
+            }
 
             if (ImGui::SliderFloat("Horizontal Ratio (X)", &cfg.mouseSensX, 0.25f, 3.00f, "%.2fx")) changed = true;
             if (ImGui::SliderFloat("Vertical Ratio (Y)", &cfg.mouseSensY, 0.25f, 3.00f, "%.2fx")) changed = true;
             if (ImGui::SliderFloat("ADS Aim Slowdown", &cfg.mouseAdsMult, 0.20f, 1.20f, "%.2fx")) changed = true;
-            if (ImGui::SliderFloat("Response Curve", &cfg.mouseCurve, 0.35f, 1.25f, "%.2f (0.70=Linear)")) changed = true;
-            if (ImGui::SliderFloat("Anti-Deadzone", &cfg.mouseDeadzone, 0.00f, 0.38f, "%.2f")) changed = true;
-            if (ImGui::SliderFloat("Smoothing", &cfg.mouseSmoothing, 0.00f, 0.65f, "%.2f")) changed = true;
+            if (ImGui::SliderFloat("Response Curve", &cfg.mouseCurve, 0.50f, 2.00f, "%.2f (1.15=Smooth)")) changed = true;
+            if (ImGui::SliderFloat("Soft Anti-Deadzone", &cfg.mouseDeadzone, 0.00f, 0.35f, "%.2f")) changed = true;
+            if (ImGui::SliderFloat("Smoothing", &cfg.mouseSmoothing, 0.00f, 1.00f, "%.2f")) changed = true;
             if (ImGui::Checkbox("Invert Y-Axis", &cfg.mouseInvertY)) changed = true;
 
             ImGui::Separator();
