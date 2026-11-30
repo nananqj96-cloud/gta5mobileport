@@ -338,8 +338,12 @@ public:
         }
         if (ri.header.dwType == RIM_TYPEMOUSE) {
             if (!(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
-                rawDxAccum_.fetch_add(ri.data.mouse.lLastX, std::memory_order_relaxed);
-                rawDyAccum_.fetch_add(ri.data.mouse.lLastY, std::memory_order_relaxed);
+                LONG dx = ri.data.mouse.lLastX;
+                LONG dy = ri.data.mouse.lLastY;
+                if (dx != 0 || dy != 0) {
+                    rawDxAccum_.fetch_add(dx, std::memory_order_relaxed);
+                    rawDyAccum_.fetch_add(dy, std::memory_order_relaxed);
+                }
             }
         }
     }
@@ -347,11 +351,26 @@ public:
     void SetMouseLocked(bool lock, const RECT* clipRect = nullptr) {
         bool wasLocked = mouseLocked_.exchange(lock);
         if (lock) {
-            if (clipRect) {
-                clipRect_ = *clipRect;
-                ClipCursor(&clipRect_);
-                int cx = (clipRect_.left + clipRect_.right) / 2;
-                int cy = (clipRect_.top + clipRect_.bottom) / 2;
+            RECT r{};
+            if (clipRect && (clipRect->right > clipRect->left) && (clipRect->bottom > clipRect->top)) {
+                r = *clipRect;
+            } else if (hostHwnd_ && IsWindow(hostHwnd_)) {
+                RECT cr{};
+                GetClientRect(hostHwnd_, &cr);
+                POINT tl{ cr.left, cr.top + 54 };
+                POINT br{ cr.right, cr.bottom };
+                ClientToScreen(hostHwnd_, &tl);
+                ClientToScreen(hostHwnd_, &br);
+                r = { tl.x, tl.y, br.x, br.y };
+            }
+            if (r.right > r.left && r.bottom > r.top) {
+                clipRect_ = r;
+                // Lock OS cursor strictly to a tiny 4x4 center point inside the viewport so
+                // shooting (LMB) & aiming (RMB) can NEVER hit header buttons, taskbar, or another monitor!
+                int cx = (r.left + r.right) / 2;
+                int cy = (r.top + r.bottom) / 2;
+                RECT centerPin{ cx - 2, cy - 2, cx + 2, cy + 2 };
+                ClipCursor(&centerPin);
                 SetCursorPos(cx, cy);
             }
             if (!wasLocked) {
@@ -369,8 +388,12 @@ public:
 
     void UpdateClipRectIfLocked(const RECT& clipRect) {
         if (!mouseLocked_.load()) return;
+        if (clipRect.right <= clipRect.left || clipRect.bottom <= clipRect.top) return;
         clipRect_ = clipRect;
-        ClipCursor(&clipRect_);
+        int cx = (clipRect_.left + clipRect_.right) / 2;
+        int cy = (clipRect_.top + clipRect_.bottom) / 2;
+        RECT centerPin{ cx - 2, cy - 2, cx + 2, cy + 2 };
+        ClipCursor(&centerPin);
     }
 
     VirtualPadState GetLiveState() const {
@@ -532,13 +555,32 @@ private:
     }
 
     void InputLoop() {
-        // 125 Hz (8ms) high-precision GTA VI controller translation loop
+        // 250 Hz (4ms) ultra-responsive GTA VI Mouse+Keyboard -> Controller translation engine
         timeBeginPeriod(1);
+        LARGE_INTEGER qpf{}, qpcPrev{};
+        QueryPerformanceFrequency(&qpf);
+        QueryPerformanceCounter(&qpcPrev);
+        auto nowMs = [&]() -> double {
+            LARGE_INTEGER c{};
+            QueryPerformanceCounter(&c);
+            return static_cast<double>(c.QuadPart) * 1000.0 / static_cast<double>(qpf.QuadPart);
+        };
+
+        double prevTickMs = nowMs();
+        double lastMoveMs = 0.0;
+        float velX = 0.0f;      // Smoothed pixels per 16.67ms frame
+        float velY = 0.0f;
         float smoothRx = 0.0f;
         float smoothRy = 0.0f;
-        int pwmTick = 0;
+        // Built-In Zero-Driver pixel-accumulator state (eliminates 8ms PWM jitter!)
+        float accKeyX = 0.0f;
+        float accKeyY = 0.0f;
 
         while (!stopWorker_.load()) {
+            const double tNow = nowMs();
+            const float dtMs = std::clamp(static_cast<float>(tNow - prevTickMs), 1.0f, 32.0f);
+            prevTickMs = tNow;
+
             RealGta6OverlayConfig cfg;
             bool live = false;
             bool uOpen = false;
@@ -550,6 +592,7 @@ private:
             }
 
             if (!live || !cfg.kbmEnabled) {
+                velX = velY = smoothRx = smoothRy = accKeyX = accKeyY = 0.0f;
                 Sleep(16);
                 continue;
             }
@@ -578,7 +621,6 @@ private:
             if (activeInput) {
                 for (int i = 0; i < kPadActionCount; ++i) {
                     uint32_t vk = cfg.bindings[i];
-                    // Only capture mouse buttons when cursor is locked OR inside viewport
                     if ((vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) && !mouseLocked_.load()) {
                         pressed[i] = false;
                     } else {
@@ -595,42 +637,72 @@ private:
             float lLen = std::sqrt(lx * lx + ly * ly);
             if (lLen > 1.0f) { lx /= lLen; ly /= lLen; }
 
-            // Compute Right Stick from Raw Mouse deltas (with GTA console deadzone compensation + ADS multiplier!)
+            // Continuous timestamped mouse velocity estimator (butter-smooth across 125Hz..1000Hz mice!)
             int dx = rawDxAccum_.exchange(0, std::memory_order_relaxed);
             int dy = rawDyAccum_.exchange(0, std::memory_order_relaxed);
 
-            float targetRx = 0.0f;
-            float targetRy = 0.0f;
+            const bool aiming = pressed[static_cast<int>(PadAction::L2)];
+            const float ads = aiming ? cfg.mouseAdsMult : 1.0f;
+
             if (activeInput && mouseLocked_.load()) {
-                bool aiming = pressed[static_cast<int>(PadAction::L2)];
-                float ads = aiming ? cfg.mouseAdsMult : 1.0f;
-                float normX = static_cast<float>(dx) * (cfg.mouseSensX * 0.032f) * ads;
-                float normY = static_cast<float>(dy) * (cfg.mouseSensY * 0.032f) * ads;
-                if (cfg.mouseInvertY) normY = -normY;
+                if (dx != 0 || dy != 0) {
+                    // Instantaneous speed in pixels per 60Hz frame (16.67ms)
+                    // Use gap since last move (clamped 4..18ms) so 125Hz mice don't double-spike or stutter!
+                    float gapMs = (lastMoveMs > 0.0) ? std::clamp(static_cast<float>(tNow - lastMoveMs), 4.0f, 18.0f) : 8.0f;
+                    lastMoveMs = tNow;
 
-                // Apply GTA console deadzone jump so micro-aim feels responsive like native PC mouse!
-                float mag = std::sqrt(normX * normX + normY * normY);
-                if (mag > 0.015f) {
-                    float dz = std::clamp(cfg.mouseDeadzone, 0.0f, 0.35f);
-                    float boosted = std::min(1.0f, dz + (1.0f - dz) * std::pow(std::min(mag, 1.0f), 0.82f));
-                    targetRx = (normX / mag) * boosted;
-                    targetRy = (normY / mag) * boosted;
+                    float instVx = (static_cast<float>(dx) / gapMs) * 16.667f;
+                    float instVy = (static_cast<float>(dy) / gapMs) * 16.667f;
+                    if (cfg.mouseInvertY) instVy = -instVy;
+
+                    // Cancel residual opposite velocity immediately on direction reversal for crisp flicks!
+                    if (velX * instVx < 0.0f) velX = 0.0f;
+                    if (velY * instVy < 0.0f) velY = 0.0f;
+
+                    float blend = std::clamp(0.82f - cfg.mouseSmoothing * 0.60f, 0.25f, 0.92f);
+                    velX = velX + (instVx - velX) * blend;
+                    velY = velY + (instVy - velY) * blend;
+
+                    // Feed pixel-accumulator for zero-driver mode with instant reversal snap
+                    float sdx = static_cast<float>(dx) * cfg.mouseSensX * ads;
+                    float sdy = static_cast<float>(cfg.mouseInvertY ? -dy : dy) * cfg.mouseSensY * ads;
+                    if (accKeyX * sdx < 0.0f) accKeyX = 0.0f;
+                    if (accKeyY * sdy < 0.0f) accKeyY = 0.0f;
+                    accKeyX = std::clamp(accKeyX + sdx, -42.0f, 42.0f);
+                    accKeyY = std::clamp(accKeyY + sdy, -42.0f, 42.0f);
+                } else {
+                    double idleMs = (lastMoveMs > 0.0) ? (tNow - lastMoveMs) : 999.0;
+                    if (idleMs <= 16.0) {
+                        // Inter-poll coast window for 125Hz/250Hz mice: hold momentum smoothly!
+                        velX *= 0.93f;
+                        velY *= 0.93f;
+                    } else {
+                        // Mouse genuinely stopped: crisp zero snap with zero floaty drift!
+                        velX *= 0.45f;
+                        velY *= 0.45f;
+                        if (std::fabs(velX) < 0.15f) velX = 0.0f;
+                        if (std::fabs(velY) < 0.15f) velY = 0.0f;
+                    }
                 }
-            }
 
-            // Smooth velocity with fast snap-back to 0 when mouse stops
-            float alpha = std::clamp(1.0f - cfg.mouseSmoothing, 0.22f, 1.0f);
-            if (dx == 0 && dy == 0) {
-                smoothRx *= 0.42f;
-                smoothRy *= 0.42f;
-                if (std::fabs(smoothRx) < 0.03f) smoothRx = 0.0f;
-                if (std::fabs(smoothRy) < 0.03f) smoothRy = 0.0f;
+                // True GTA Console Radial Deadzone Jump + Natural Non-Linear Response Curve
+                // 26 px/frame at sens=1.0 -> full 100% stick; subtle 3px swipes clear GTA's ~22% deadzone cleanly!
+                float nx = (velX * cfg.mouseSensX * ads) / 26.0f;
+                float ny = (velY * cfg.mouseSensY * ads) / 26.0f;
+                float mag = std::sqrt(nx * nx + ny * ny);
+                if (mag > 0.012f) {
+                    float dz = std::clamp(cfg.mouseDeadzone, 0.0f, 0.40f);
+                    float curved = std::pow(std::min(mag, 1.0f), 0.62f);
+                    float boosted = std::min(1.0f, dz + (1.0f - dz) * curved);
+                    smoothRx = std::clamp((nx / mag) * boosted, -1.0f, 1.0f);
+                    smoothRy = std::clamp((ny / mag) * boosted, -1.0f, 1.0f);
+                } else {
+                    smoothRx = 0.0f;
+                    smoothRy = 0.0f;
+                }
             } else {
-                smoothRx = smoothRx + (targetRx - smoothRx) * alpha;
-                smoothRy = smoothRy + (targetRy - smoothRy) * alpha;
+                velX = velY = smoothRx = smoothRy = accKeyX = accKeyY = 0.0f;
             }
-            smoothRx = std::clamp(smoothRx, -1.0f, 1.0f);
-            smoothRy = std::clamp(smoothRy, -1.0f, 1.0f);
 
             // Submit to active backend!
             if (useViGEm) {
@@ -675,27 +747,36 @@ private:
                 if (pressed[static_cast<int>(PadAction::PsButton)]) rep.bSpecial |= vigem_proto::DS4_PS;
                 vigem_.SubmitReport(rep);
             } else if (ch && IsWindow(ch)) {
-                // Zero-Driver Built-In Chiaki Key Bridge: translate every custom button + PWM mouse look!
+                // Zero-Driver Built-In Chiaki Key Bridge: smooth continuous impulse-hold mouse look (ZERO PWM flicker!)
                 for (int i = 0; i < kPadActionCount; ++i) {
                     if (pressed[i] != prevChiakiDown_[i]) {
                         PostChiakiKey(ch, GetPadActionMeta(static_cast<PadAction>(i)).chiakiVk, pressed[i]);
                         prevChiakiDown_[i] = pressed[i];
                     }
                 }
-                // 4-slot PWM right-stick modulation from mouse velocity so slow aim & fast turns both work!
-                ++pwmTick;
-                int slot = pwmTick & 3;
-                auto pwmOn = [&](float mag) {
-                    if (mag < 0.08f) return false;
-                    if (mag >= 0.72f) return true;
-                    if (mag >= 0.45f) return (slot != 3);
-                    if (mag >= 0.22f) return ((slot & 1) == 0);
-                    return (slot == 0);
-                };
-                bool rsR = pwmOn(std::max(0.0f,  smoothRx));
-                bool rsL = pwmOn(std::max(0.0f, -smoothRx));
-                bool rsD = pwmOn(std::max(0.0f,  smoothRy));
-                bool rsU = pwmOn(std::max(0.0f, -smoothRy));
+
+                // Drain accumulated mouse displacement smoothly while holding right-stick continuously
+                const float drain = 0.85f * dtMs;
+                const float engageThresh = 2.0f;
+                const float releaseThresh = 0.45f;
+
+                bool rsR = prevRsRight_;
+                bool rsL = prevRsLeft_;
+                if (accKeyX >= engageThresh)       { rsR = true;  rsL = false; }
+                else if (accKeyX <= -engageThresh) { rsL = true;  rsR = false; }
+                else if (std::fabs(accKeyX) <= releaseThresh) { rsR = false; rsL = false; }
+
+                bool rsD = prevRsDown_;
+                bool rsU = prevRsUp_;
+                if (accKeyY >= engageThresh)       { rsD = true;  rsU = false; }
+                else if (accKeyY <= -engageThresh) { rsU = true;  rsD = false; }
+                else if (std::fabs(accKeyY) <= releaseThresh) { rsD = false; rsU = false; }
+
+                if (accKeyX > 0.0f) accKeyX = std::max(0.0f, accKeyX - drain);
+                else if (accKeyX < 0.0f) accKeyX = std::min(0.0f, accKeyX + drain);
+                if (accKeyY > 0.0f) accKeyY = std::max(0.0f, accKeyY - drain);
+                else if (accKeyY < 0.0f) accKeyY = std::min(0.0f, accKeyY + drain);
+
                 if (rsR != prevRsRight_) { PostChiakiKey(ch, kChiakiRsRightVk, rsR); prevRsRight_ = rsR; }
                 if (rsL != prevRsLeft_)  { PostChiakiKey(ch, kChiakiRsLeftVk,  rsL); prevRsLeft_  = rsL; }
                 if (rsD != prevRsDown_)  { PostChiakiKey(ch, kChiakiRsDownVk,  rsD); prevRsDown_  = rsD; }
@@ -714,11 +795,11 @@ private:
                 liveState_.pressed = pressed;
                 liveState_.usingViGEm = useViGEm;
                 liveState_.backendStatus = useViGEm
-                    ? "ViGEmBus Virtual DualShock 4 (16-Bit Analog)"
-                    : "Built-In Zero-Driver Bridge (Install ViGEmBus for Full Analog)";
+                    ? "ViGEmBus Virtual DualShock 4 (Full 360 Analog Mouse Look)"
+                    : "Built-In Zero-Driver Impulse Bridge (Install ViGEmBus for True Analog)";
             }
 
-            Sleep(8);
+            Sleep(4);
         }
 
         ReleaseAllChiakiKeys();

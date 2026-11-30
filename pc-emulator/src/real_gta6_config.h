@@ -161,11 +161,13 @@ struct RealGta6OverlayConfig {
     bool pcPortShowcaseMode = false;
 
     // -------------------------------------------------------------------------
-    // 2. In-Window RAGE 9 Dev Telemetry Overlay (NEVER fullscreen!)
+    // 2. In-Window RAGE 9 Dev Log Console & Telemetry Overlay (NEVER fullscreen!)
     // -------------------------------------------------------------------------
     bool  inWindowDevOverlay = false;
-    int   devOverlayStyle    = 0;     // 0=Full In-Window DevKit HUD, 1=Compact Top Bar, 2=Corner Minimal
-    float devOverlayOpacity  = 0.86f;
+    int   devOverlayStyle    = 0;     // 0=Full Black Dev Console + Telemetry, 1=Black Console Only, 2=Compact Telemetry + Mini Log
+    float devOverlayOpacity  = 0.88f;
+    float devConsoleSpeed    = 26.0f; // Lines per second of live RAGE 9 engine console output (8..60)
+    bool  devConsoleBg       = true;  // Jet-black translucent console backdrop in background of dev logs
 
     // -------------------------------------------------------------------------
     // 3. Fake FPS Limiter (works cleanly on Real GTA 6 too without dropping packets!)
@@ -211,11 +213,11 @@ struct RealGta6OverlayConfig {
     bool  kbmEnabled          = false;
     bool  kbmAutoCaptureMouse = true;
     int   kbmBackend          = 0;     // 0=Auto (ViGEmBus if installed, else Built-In Bridge), 1=Built-In, 2=ViGEmBus DS4
-    float mouseSensX          = 1.45f; // 0.2 .. 5.0
-    float mouseSensY          = 1.30f; // 0.2 .. 5.0
-    float mouseAdsMult        = 0.60f; // 0.2 .. 1.2 (slows aim smoothly when holding L2/RMB)
-    float mouseDeadzone       = 0.14f; // 0.0 .. 0.35 (compensates GTA console stick deadzone!)
-    float mouseSmoothing      = 0.20f; // 0.0 .. 0.75
+    float mouseSensX          = 1.85f; // 0.2 .. 5.0
+    float mouseSensY          = 1.65f; // 0.2 .. 5.0
+    float mouseAdsMult        = 0.58f; // 0.2 .. 1.2 (slows aim smoothly when holding L2/RMB)
+    float mouseDeadzone       = 0.22f; // 0.0 .. 0.40 (clears GTA console stick deadzone instantly!)
+    float mouseSmoothing      = 0.14f; // 0.0 .. 0.75
     bool  mouseInvertY        = false;
     std::array<uint32_t, kPadActionCount> bindings{};
 
@@ -338,6 +340,8 @@ struct RealGta6OverlayConfig {
         f << "dev_overlay=" << (inWindowDevOverlay ? 1 : 0) << "\n";
         f << "dev_overlay_style=" << devOverlayStyle << "\n";
         f << "dev_overlay_opacity=" << devOverlayOpacity << "\n";
+        f << "dev_console_speed=" << devConsoleSpeed << "\n";
+        f << "dev_console_bg=" << (devConsoleBg ? 1 : 0) << "\n";
         f << "fake_fps_enabled=" << (fakeFpsEnabled ? 1 : 0) << "\n";
         f << "fake_fps_target=" << fakeFpsTarget << "\n";
         f << "fg_enabled=" << (frameGenEnabled ? 1 : 0) << "\n";
@@ -405,7 +409,9 @@ struct RealGta6OverlayConfig {
             if (k == "pc_port_showcase") pcPortShowcaseMode = toBool();
             else if (k == "dev_overlay") inWindowDevOverlay = toBool();
             else if (k == "dev_overlay_style") devOverlayStyle = std::clamp(toInt(0), 0, 2);
-            else if (k == "dev_overlay_opacity") devOverlayOpacity = std::clamp(toFlt(0.86f), 0.35f, 1.0f);
+            else if (k == "dev_overlay_opacity") devOverlayOpacity = std::clamp(toFlt(0.88f), 0.35f, 1.0f);
+            else if (k == "dev_console_speed") devConsoleSpeed = std::clamp(toFlt(26.0f), 6.0f, 60.0f);
+            else if (k == "dev_console_bg") devConsoleBg = toBool();
             else if (k == "fake_fps_enabled") fakeFpsEnabled = toBool();
             else if (k == "fake_fps_target") fakeFpsTarget = std::clamp(toInt(30), 1, 60);
             else if (k == "fg_enabled") frameGenEnabled = toBool();

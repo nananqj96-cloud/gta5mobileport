@@ -222,26 +222,38 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (g_KbmEngine) g_KbmEngine->OnRawInput(lParam);
         return 0;
     }
-    if (msg == WM_SETCURSOR && g_KbmEngine && g_KbmEngine->IsMouseLocked()) {
+    const bool mouseLocked = (g_KbmEngine && g_KbmEngine->IsMouseLocked());
+    if (msg == WM_SETCURSOR && mouseLocked) {
         SetCursor(nullptr);
         return TRUE;
     }
     if (msg == WM_KILLFOCUS || msg == WM_ACTIVATEAPP) {
         if (msg == WM_KILLFOCUS || wParam == FALSE) {
-            if (g_KbmEngine && g_KbmEngine->IsMouseLocked()) {
-                g_KbmEngine->SetMouseLocked(false);
-            }
+            if (mouseLocked) g_KbmEngine->SetMouseLocked(false);
         }
     }
-    if (msg == WM_LBUTTONDOWN && g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
+    if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) &&
+        g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
         if (g_OverlayCfg->kbmEnabled && g_OverlayCfg->kbmAutoCaptureMouse &&
-            !g_OverlayUi->IsOpen() && !g_KbmEngine->IsMouseLocked()) {
+            !g_OverlayUi->IsOpen() && !mouseLocked) {
             int clickY = GET_Y_LPARAM(lParam);
             if (clickY >= ActiveViewportTopOffset()) {
-                g_KbmEngine->SetMouseLocked(true);
+                RECT vr = g_ExeHost ? g_ExeHost->GetViewportScreenRect(ActiveViewportTopOffset()) : RECT{};
+                g_KbmEngine->SetMouseLocked(true, (vr.right > vr.left) ? &vr : nullptr);
                 return 0;
             }
         }
+    }
+
+    // While mouse is locked for KBM gameplay, block ImGui mouse hits & titlebar drag so
+    // shooting (LMB) and aiming (RMB) NEVER click UI buttons or drag ViceBox X!
+    bool swallowMouseForGame = mouseLocked && (
+        msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK ||
+        msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK ||
+        msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
+        msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP);
+    if (swallowMouseForGame) {
+        return 0;
     }
 
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
@@ -271,7 +283,7 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
 
         case WM_NCHITTEST: {
-            if (g_BorderlessFs) return HTCLIENT;
+            if (g_BorderlessFs || mouseLocked) return HTCLIENT;
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(hWnd, &pt);
             RECT rc{};
@@ -649,12 +661,12 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
     ImGui::PopFont();
     ImGui::PushFont(fonts.mono);
     const char* subHdr = isPs5StreamLive
-        ? (pcPort ? "PC PORT  ·  RAGE 9 DX12  //  v3.4" : "REAL GTA 6 · PS5 LIVE  //  v3.4")
+        ? (pcPort ? "PC PORT  ·  RAGE 9 DX12  //  v3.5" : "REAL GTA 6 · PS5 LIVE  //  v3.5")
         : (exeHost.IsVisible()
-               ? "EMBEDDED .EXE VIEWPORT  //  v3.4"
-               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.4"
-                                           : (pcPort ? "GTA VI PC PORT · CONSOLES  //  v3.4"
-                                                     : "PS5 · REAL GTA 6 · XBOX  //  v3.4")));
+               ? "EMBEDDED .EXE VIEWPORT  //  v3.5"
+               : (viewportHost.IsVisible() ? "LIVE EMBEDDED VIEWPORT  //  v3.5"
+                                           : (pcPort ? "GTA VI PC PORT · CONSOLES  //  v3.5"
+                                                     : "PS5 · REAL GTA 6 · XBOX  //  v3.5")));
     dl->AddText(ImVec2(50.0f, 30.0f), ColAlpha(Palette::TextDim, 0.95f), subHdr);
     ImGui::PopFont();
 
@@ -3012,7 +3024,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     g_hWnd = CreateWindowExW(
         WS_EX_APPWINDOW,
         wc.lpszClassName,
-        L"VICEBOX X v3.4 — Real GTA 6 (GPU Compositor · KBM · Frame Gen · ReShade · Recorder)",
+        L"VICEBOX X v3.5 — Real GTA 6 (GPU Compositor · Smooth KBM · Frame Gen · ReShade · Dev Console)",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, nullptr);
@@ -3106,8 +3118,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         if (overlayCfg.pcPortShowcaseMode != lastPcPortTitle) {
             lastPcPortTitle = overlayCfg.pcPortShowcaseMode;
             SetWindowTextW(g_hWnd, lastPcPortTitle
-                ? L"Grand Theft Auto VI — PC Port (ViceBox X v3.4 · RAGE 9 DX12)"
-                : L"VICEBOX X v3.4 — Real GTA 6 (GPU Compositor · KBM · Frame Gen · ReShade · Recorder)");
+                ? L"Grand Theft Auto VI — PC Port (ViceBox X v3.5 · RAGE 9 DX12)"
+                : L"VICEBOX X v3.5 — Real GTA 6 (GPU Compositor · Smooth KBM · Frame Gen · ReShade · Dev Console)");
         }
     };
     SyncWindowTitleForMode();
@@ -3266,7 +3278,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ParticleSystem particles;
     particles.Init(static_cast<float>(winW), static_cast<float>(winH));
 
-    app.PushLog("[HYPERVISOR] ViceBox X v3.4 initialized (GPU Stream Compositor + KBM Visual Mapper + GTX 1050 30->60 Frame Gen + ReShade FX + 60 FPS DualSense-Mic Recorder)");
+    app.PushLog("[HYPERVISOR] ViceBox X v3.5 initialized (250Hz Smooth KBM Mouse Look + Zero-Stuck Compositor + Black RAGE 9 Dev Log Console + 30->60 Frame Gen + ReShade + Recorder)");
     app.PushLog(compOk
                     ? "[COMPOSITOR] D3D11 HLSL Optical-Flow FrameGen & ReShade FX shader pipeline compiled cleanly"
                     : "[COMPOSITOR] WARNING: D3D11 shader compiler unavailable — compositor fallback");
@@ -3442,7 +3454,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         prevClock = nowClock;
         dt = std::clamp(dt, 0.001f, 0.05f);
         elapsedTime += dt;
-        overlayUi.PushFrametimeSample(dt * 1000.0f);
+        if (overlayCfg.fakeFpsEnabled && overlayCfg.fakeFpsTarget > 0) {
+            float targetMs = 1000.0f / static_cast<float>(overlayCfg.fakeFpsTarget);
+            float microVar = std::sin(elapsedTime * 11.3f) * 0.95f + std::cos(elapsedTime * 23.7f) * 0.55f;
+            overlayUi.PushFrametimeSample(std::max(4.0f, targetMs + microVar));
+        } else {
+            overlayUi.PushFrametimeSample(dt * 1000.0f);
+        }
 
         // Pull live real PC hardware metrics & any config edits made inside PS5/Xbox/ViceOS UI
         hwPollAcc += dt;
@@ -3483,8 +3501,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                         disp.x, dt, elapsedTime);
 
         if (exeHost.IsVisible()) {
-            if (g_IsRealGta6Live && (!gpuCompositor.IsCapturing() || compTel.sourceWidth <= 0)) {
-                // Brief smooth spinner while GPU Compositor captures the first live video frame!
+            if (g_IsRealGta6Live && !gpuCompositor.HasValidFrame()) {
+                // Brief smooth spinner ONLY until the very first video frame renders (never stuck over live gameplay!)
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 center(disp.x * 0.5f, vpTopF + vpHF * 0.5f - 18.0f);
                 DrawSpinnerRing(dl, center, 34.0f, 4.0f, elapsedTime,
@@ -3587,13 +3605,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                                0.0f, vpTopF, disp.x, vpHF, elapsedTime, fonts.mono);
         }
 
-        // Render [U] Key Real GTA 6 Control Center Overlay GUI (KBM Mapper, 30->60 Frame Gen, ReShade FX, Dev HUD, Recorder)
+        // Render [U] Key Real GTA 6 Control Center Overlay GUI (KBM Mapper, 30->60 Frame Gen, ReShade FX, Dev Log, Recorder)
         if (inRealGta6Context && overlayUi.IsOpen()) {
+            bool wasOpenBefore = overlayUi.IsOpen();
             bool ovChanged = overlayUi.RenderUKeyOverlayGui(
                 overlayCfg, compTel, kbmEngine, mediaRecorder,
                 ToggleRecordingAction,
                 [&](const std::string& msg) { app.ShowToast(msg, Palette::Cyan); },
                 0.0f, vpTopF, disp.x, vpHF, fonts.bold, fonts.mono);
+            if (wasOpenBefore && !overlayUi.IsOpen() && g_IsRealGta6Live &&
+                overlayCfg.kbmEnabled && overlayCfg.kbmAutoCaptureMouse) {
+                RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+                kbmEngine.SetMouseLocked(true, &vr);
+            }
             if (ovChanged) {
                 overlayCfg.Save();
                 mediaRecorder.UpdateLiveAudioControls(overlayCfg);

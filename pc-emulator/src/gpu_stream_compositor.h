@@ -138,11 +138,16 @@ public:
         pwW_ = pwH_ = 0;
 
         targetHwnd_ = nullptr;
+        hasDisplayedFrame_ = false;
         telemetry_ = CompositorTelemetry{};
     }
 
     bool IsCapturing() const {
         return telemetry_.capturing && targetHwnd_ != nullptr && IsWindow(targetHwnd_);
+    }
+
+    bool HasValidFrame() const {
+        return hasDisplayedFrame_ && outputTex_ != nullptr && texW_ > 0 && texH_ > 0;
     }
 
     CompositorTelemetry GetTelemetry() const { return telemetry_; }
@@ -578,6 +583,8 @@ private:
 
     bool EnsureFrameResources(int w, int h) {
         if (texW_ == w && texH_ == h && incomingTex_ && currUniqueTex_ && prevUniqueTex_ && outputTex_) {
+            telemetry_.sourceWidth  = w;
+            telemetry_.sourceHeight = h;
             return true;
         }
         ReleaseFrameResources();
