@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Supermarket Simulator on Fire — Aetherix Arcade</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,Segoe UI,sans-serif}*{box-sizing:border-box}body{margin:0;background:#080c18;color:#ecf4ff}main{max-width:1160px;margin:auto;padding:18px}header{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.brand{font-size:11px;letter-spacing:.22em;color:#74e9e7;font-weight:800}h1{font-size:clamp(22px,3vw,34px);margin:5px 0 12px}h1 span{color:#ff8b50}.hud{display:flex;gap:8px;flex-wrap:wrap}.pill{border:1px solid #33425c;background:#151d31;border-radius:12px;padding:10px 15px;font-size:13px}.pill b{color:#78e8c6;font-size:16px}canvas{display:block;width:100%;height:auto;border:1px solid #38445f;border-radius:18px;background:#182331;box-shadow:0 25px 70px #0008;touch-action:none}.bottom{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;color:#aebdd0;font-size:13px;padding:12px 0}button,a{border:1px solid #526988;background:#1a2d45;color:#e4f5ff;border-radius:9px;padding:9px 14px;cursor:pointer;text-decoration:none;font:inherit}button:hover,a:hover,button:focus-visible,a:focus-visible{outline:2px solid #63e2de}.hint{color:#8fa5be;line-height:1.5}.warn{color:#ffb16d}
+</style>
+</head>
+<body><main>
+<header><div><div class="brand">AETHERIX ARCADE · ORIGINAL GAME</div><h1>Supermarket Simulator <span>on Fire</span></h1></div><div class="hud"><div class="pill">CASH <b id="cash">$0</b></div><div class="pill">DAY <b id="day">1</b></div><div class="pill">STORE HEALTH <b id="health">100%</b></div><div class="pill">SERVED <b id="served">0</b></div></div></header>
+<canvas id="game" width="960" height="540" tabindex="0" aria-label="Top-down supermarket game. Move with WASD or left stick, interact with E, Space or controller A / Cross."></canvas>
+<div class="bottom"><div class="hint">Move: <strong>WASD / arrows / left stick</strong> &nbsp;·&nbsp; Interact: <strong>E / Space / A / Cross</strong><br>Restock shelves, serve customers at the register, and put out fires before the store burns down.</div><div><button id="reset">New game</button> <a href="https://arcadino.com/game/supermarket-simulator/">Original game page</a></div></div>
+<div class="hint">An original Aetherix arcade game inspired by supermarket management; not the Nokta Games title or its source code. Select the game area to focus keyboard or controller input.</div>
+</main>
+<script>
+'use strict';
+const c=document.getElementById('game'), ctx=c.getContext('2d');
+const labels={cash:document.getElementById('cash'),day:document.getElementById('day'),health:document.getElementById('health'),served:document.getElementById('served')};
+const shelves=[{x:290,y:190,stock:4,fire:0},{x:470,y:190,stock:4,fire:0},{x:650,y:190,stock:4,fire:0},{x:290,y:340,stock:4,fire:0},{x:470,y:340,stock:4,fire:0},{x:650,y:340,stock:4,fire:0}];
+let state,keys={},last=0,actionHeld=false,padHeld=false;
+function reset(){state={x:140,y:380,cash:40,health:100,served:0,clock:0,customers:[],spawn:2,fireIn:18,message:'Welcome! Keep the shelves stocked.',notice:4,over:false};for(const s of shelves){s.stock=4;s.fire=0} updateHud()}
+function updateHud(){labels.cash.textContent='$'+Math.floor(state.cash);labels.day.textContent=1+Math.floor(state.clock/60);labels.health.textContent=Math.max(0,Math.ceil(state.health))+'%';labels.served.textContent=state.served}
+function say(t){state.message=t;state.notice=2.5}
+function near(x,y,r=85){return Math.hypot(state.x-x,state.y-y)<r}
+function interact(){if(state.over){reset();return}let fire=shelves.find(s=>s.fire&&near(s.x,s.y,95));if(fire){fire.fire=0;say('Fire extinguished!');return}let s=shelves.find(s=>near(s.x,s.y,85));if(s){if(s.stock>=6)say('Shelf already full');else if(state.cash<5)say('Need $5 to restock');else{state.cash-=5;s.stock=6;say('Shelf restocked · −$5')}return}if(near(125,195,100)){let waiting=state.customers.find(v=>v.wait);if(waiting){state.customers.splice(state.customers.indexOf(waiting),1);state.cash+=12;state.served++;say('Customer served · +$12')}else say('No customers waiting');return}say('Move closer to a shelf, fire or register')}
+window.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','w','a','s','d','e','W','A','S','D','E'].includes(e.key))e.preventDefault();keys[e.key.toLowerCase()]=true;if((e.key.toLowerCase()==='e'||e.key===' ')&&!actionHeld){actionHeld=true;interact()}});
+window.addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false;if(e.key.toLowerCase()==='e'||e.key===' ')actionHeld=false});
+window.addEventListener('blur',()=>{keys={};actionHeld=false;padHeld=false});
+document.getElementById('reset').addEventListener('click',()=>{reset();c.focus()});c.addEventListener('click',()=>c.focus());
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function text(t,x,y,size,color,align='left'){ctx.fillStyle=color;ctx.font=`${size}px Segoe UI, sans-serif`;ctx.textAlign=align;ctx.fillText(t,x,y)}
+function update(dt){if(state.over)return;state.clock+=dt;state.notice-=dt;let p=navigator.getGamepads?Array.from(navigator.getGamepads()).find(Boolean):null;let px=p?(Math.abs(p.axes[0]||0)>.18?p.axes[0]:0):0,py=p?(Math.abs(p.axes[1]||0)>.18?p.axes[1]:0):0;let pressed=!!(p&&p.buttons[0]&&p.buttons[0].pressed);if(pressed&&!padHeld)interact();padHeld=pressed;let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+px,dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0)+py;let mag=Math.hypot(dx,dy);if(mag>1){dx/=mag;dy/=mag}state.x=Math.max(75,Math.min(885,state.x+dx*190*dt));state.y=Math.max(105,Math.min(475,state.y+dy*190*dt));
+state.spawn-=dt;if(state.spawn<=0&&state.customers.length<5){state.customers.push({x:850,y:445,wait:false,target:Math.floor(Math.random()*shelves.length)});state.spawn=8}
+for(const v of state.customers){if(v.wait)continue;let shelf=shelves[v.target],tx=v.x>205?shelf.x:125,ty=v.x>205?shelf.y+55:235;if(Math.hypot(v.x-tx,v.y-ty)<7){if(v.x>205){if(shelf.stock>0&&!shelf.fire){shelf.stock--;v.x=200;v.y=ty}else{v.target=(v.target+1)%shelves.length}}else v.wait=true}else{let d=Math.hypot(tx-v.x,ty-v.y)||1;v.x+=(tx-v.x)/d*65*dt;v.y+=(ty-v.y)/d*65*dt}}
+state.fireIn-=dt;if(state.fireIn<=0){let possible=shelves.filter(s=>!s.fire);if(possible.length)possible[Math.floor(Math.random()*possible.length)].fire=1;state.fireIn=20+Math.random()*12;say('Fire! Reach the shelf and press interact.')}let burning=shelves.filter(s=>s.fire).length;state.health-=burning*1.4*dt;if(state.health<=0){state.health=0;state.over=true;say('Store closed. Press interact or New game to restart.')}updateHud()}
+function draw(){ctx.clearRect(0,0,960,540);ctx.fillStyle='#111c29';ctx.fillRect(0,0,960,540);for(let y=78;y<495;y+=48)for(let x=42;x<925;x+=48){ctx.fillStyle=((x+y)/48%2<1)?'#202f3b':'#233541';ctx.fillRect(x,y,47,47)}rounded(40,35,880,45,8,'#293d4a');text('FIRELINE MARKET',60,64,17,'#d9f7f5');text('OPEN  ·  STOCK  ·  SERVE  ·  SURVIVE',900,62,12,'#8eb5b4','right');rounded(70,145,120,65,9,'#567787');rounded(90,155,55,27,5,'#152a35');text('REGISTER',130,232,12,'#dfebf4','center');
+for(const s of shelves){rounded(s.x-60,s.y-30,120,60,9,s.fire?'#633536':'#425a68');rounded(s.x-54,s.y-23,108,46,5,'#21323e');for(let i=0;i<s.stock;i++)rounded(s.x-48+i*17,s.y-12,12,26,3,['#f9b65e','#74d7be','#f27868'][i%3]);text('STOCK '+s.stock+'/6',s.x,s.y+49,11,'#c2d7df','center');if(s.fire){text('🔥',s.x,s.y+6+Math.sin(state.clock*8)*3,32,'#ffac51','center');text('FIRE',s.x,s.y-38,12,'#ffb17b','center')}}
+for(const v of state.customers){ctx.fillStyle='#dda27e';ctx.beginPath();ctx.arc(v.x,v.y,13,0,7);ctx.fill();rounded(v.x-11,v.y+10,22,20,7,'#d9a556');if(v.wait)text('$',v.x,v.y-22,14,'#8ff5bb','center')}
+ctx.fillStyle='#83e9e0';ctx.beginPath();ctx.arc(state.x,state.y,15,0,7);ctx.fill();rounded(state.x-12,state.y+10,24,21,7,'#57a9ce');text('YOU',state.x,state.y-23,11,'#d2ffff','center');
+if(state.notice>0||state.over){rounded(235,490,490,34,10,'#0a111fe8');text(state.message,480,512,14,state.over?'#ffb08a':'#dffefa','center')}if(state.over){ctx.fillStyle='#080d18b8';ctx.fillRect(40,80,880,405);text('STORE CLOSED',480,270,40,'#fff','center');text('Press interact or New game to try again',480,307,17,'#ffc38b','center')}}
+function frame(t){let dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(frame)}reset();requestAnimationFrame(frame);
+</script></body></html>

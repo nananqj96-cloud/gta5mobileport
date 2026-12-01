@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const html=fs.readFileSync('pc-emulator/web/supermarket_fire.html','utf8');
+const script=html.split('<script>')[1].split('</script>')[0];
+const handlers={};let frames=[];let nodes={};
+const draw=new Proxy({}, {get:(_,k)=>()=>{},set:()=>true});
+for(const id of ['game','cash','day','health','served','reset']) nodes[id]={textContent:'',getContext:()=>draw,addEventListener:(type,fn)=>handlers[id+type]=fn,focus:()=>{}};
+const sandbox={document:{getElementById:id=>nodes[id]},window:{addEventListener:(t,f)=>handlers[t]=f},navigator:{getGamepads:()=>[]},requestAnimationFrame:f=>frames.push(f),Math,console};
+vm.createContext(sandbox);vm.runInContext(script,sandbox);assert.equal(nodes.cash.textContent,'$40');
+frames.shift()(100);frames.shift()(116);assert.equal(nodes.day.textContent,1);
+vm.runInContext('state.x=290; state.y=190; shelves[0].stock=0; interact()',sandbox);assert.equal(vm.runInContext('shelves[0].stock',sandbox),6);assert.equal(vm.runInContext('state.cash',sandbox),35);
+vm.runInContext('shelves[0].fire=1; interact()',sandbox);assert.equal(vm.runInContext('shelves[0].fire',sandbox),0);
+vm.runInContext('state.x=125; state.y=195; state.customers.push({wait:true}); interact()',sandbox);assert.equal(vm.runInContext('state.served',sandbox),1);
+handlers.resetclick();assert.equal(nodes.cash.textContent,'$40');console.log('game loop, restocking, fire, checkout and restart passed');

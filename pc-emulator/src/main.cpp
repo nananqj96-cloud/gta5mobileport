@@ -2298,9 +2298,9 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
                 app.ShowToast("Close the current embedded session first.", kDevGold);
             } else {
                 app.strictEmbeddedLaunch = true;
-                app.launchTargetUrl = "https://arcadino.com/game/supermarket-simulator/";
+                app.launchTargetUrl = server.BaseUrl() + "/vbx/supermarket_fire.html";
                 app.launchBannerTitle = "SUPERMARKET SIMULATOR";
-                app.launchSubtitle = "Preparing the third-party game page...";
+                app.launchSubtitle = "Preparing the original Aetherix arcade game...";
                 app.launchAccent = Palette::VicePink;
                 app.launchProgress = 0.0f; app.launchDispatched = false; app.launching = true;
                 sfx.Play(SfxId::Launch, 0.85f);
@@ -3166,6 +3166,13 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("YOUR LIBRARY");
+        ImGui::SameLine();
+        if (ImGui::Button("Enable all games")) {
+            auto updated = games;
+            for (auto& game : updated) game.enabled = true;
+            if (SaveDevLibrary(libraryPath, updated)) games = std::move(updated);
+            else app.ShowToast("Could not save the game library.", Palette::VicePink);
+        }
         for (size_t i = 0; i < games.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
             DevGame& g = games[i];
