@@ -240,22 +240,21 @@ static void CleanupDeviceD3D() {
 static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_INPUT) {
         if (g_KbmEngine) g_KbmEngine->OnRawInput(lParam);
-        return 0;
+        // Windows requires DefWindowProc for foreground raw-input cleanup.
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
     const bool mouseLocked = (g_KbmEngine && g_KbmEngine->IsMouseLocked());
     if (msg == WM_SETCURSOR && mouseLocked) {
         SetCursor(nullptr);
         return TRUE;
     }
-    if (msg == WM_ACTIVATEAPP && wParam == FALSE && mouseLocked) {
-        HWND fg = GetForegroundWindow();
-        HWND chiaki = g_ExeHost ? g_ExeHost->GetTargetHwnd() : nullptr;
-        if (!chiaki || (fg != chiaki && !IsChild(chiaki, fg))) g_KbmEngine->SetMouseLocked(false);
-    }
+    // Foreground is checked after the message queue drains, not during
+    // WM_ACTIVATEAPP: at that point GetForegroundWindow can still be stale.
     if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) &&
         g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
-        if (g_OverlayCfg->kbmEnabled && g_OverlayCfg->kbmAutoCaptureMouse &&
-            !g_OverlayUi->IsOpen() && !mouseLocked) {
+        if (g_OverlayCfg->kbmAutoCaptureMouse && !mouseLocked &&
+            KbmMayCapture(g_IsRealGta6Live, g_OverlayCfg->kbmEnabled, g_KbmEngine->IsGameForeground(),
+                          g_OverlayUi->IsOpen(), g_ViewportHost && g_ViewportHost->IsVisible())) {
             int clickY = GET_Y_LPARAM(lParam);
             if (clickY >= ActiveViewportTopOffset()) {
                 RECT vr = g_ExeHost ? g_ExeHost->GetViewportScreenRect(ActiveViewportTopOffset()) : RECT{};
@@ -4238,7 +4237,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     bool prevF11Down  = false;
     bool prevUDown    = false;
     bool prevF8Down   = false;
-    bool prevAltDown  = false;
+
     bool prevEscDown  = false;
     bool prevBrkLDown = false;
     bool prevBrkRDown = false;
@@ -4368,7 +4367,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             // Keep global Real GTA 6 live flag & KBM engine synchronized
             g_IsRealGta6Live = exeHost.IsVisible() && realGta6.IsSessionActive();
             kbmEngine.SyncConfig(overlayCfg, g_IsRealGta6Live, overlayUi.IsOpen());
-            if (!g_IsRealGta6Live && kbmEngine.IsMouseLocked()) {
+            if (KbmMustRelease(kbmEngine.IsMouseLocked(), g_IsRealGta6Live, overlayCfg.kbmEnabled,
+                               kbmEngine.IsGameForeground(), overlayUi.IsOpen(), app.quickConnectLoading)) {
                 kbmEngine.SetMouseLocked(false);
             }
             if (kbmEngine.IsMouseLocked()) {
@@ -4388,11 +4388,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         }
 
         // =========================================================================
-        // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8/Alt] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
+        // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
         // =========================================================================
-        HWND fgWindow = GetForegroundWindow();
-        HWND chiakiWindow = exeHost.GetTargetHwnd();
-        const bool winFocused = (fgWindow == g_hWnd || (chiakiWindow && (fgWindow == chiakiWindow || IsChild(chiakiWindow, fgWindow))));
+        const bool winFocused = kbmEngine.IsGameForeground();
         // Direct-window mode sends clicks to Chiaki, not WndProc. Capture a fresh
         // click inside the game viewport without forcing cross-process focus.
         static bool prevGameClick = false;
@@ -4421,19 +4419,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             sfx.Play(SfxId::Click, 0.72f);
             if (overlayUi.IsOpen()) {
                 kbmEngine.SetMouseLocked(false);
-            } else if (g_IsRealGta6Live && overlayCfg.kbmEnabled && overlayCfg.kbmAutoCaptureMouse) {
-                RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
-                kbmEngine.SetMouseLocked(true, &vr);
             }
         }
         prevUDown = uDown;
 
         bool f8Down   = ((GetAsyncKeyState(VK_F8) & 0x8000) != 0);
-        bool altDown  = ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0);
         bool escDown  = ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0);
-        if (((f8Down && !prevF8Down) || (altDown && !prevAltDown)) &&
-            winFocused && g_IsRealGta6Live && overlayCfg.kbmEnabled &&
-            !overlayUi.IsOpen() && !overlayUi.IsRebinding()) {
+        if (f8Down && !prevF8Down &&
+            KbmMayCapture(g_IsRealGta6Live, overlayCfg.kbmEnabled, winFocused,
+                          overlayUi.IsOpen() || overlayUi.IsRebinding(), app.quickConnectLoading)) {
             bool wantLock = !kbmEngine.IsMouseLocked();
             RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
             kbmEngine.SetMouseLocked(wantLock, wantLock ? &vr : nullptr);
@@ -4444,7 +4438,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             kbmEngine.SetMouseLocked(false);
         }
         prevF8Down  = f8Down;
-        prevAltDown = altDown;
         prevEscDown = escDown;
 
         // Live in-game Mouse Sensitivity hotkeys: [ (-10%) and ] (+10%)!
@@ -4686,17 +4679,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
 
         // Render [U] Key Real GTA 6 Control Center Overlay GUI (KBM Mapper, 30->60 Frame Gen, ReShade FX, Dev Log, Recorder)
         if (inRealGta6Context && overlayUi.IsOpen()) {
-            bool wasOpenBefore = overlayUi.IsOpen();
             bool ovChanged = overlayUi.RenderUKeyOverlayGui(
                 overlayCfg, compTel, kbmEngine, mediaRecorder,
                 ToggleRecordingAction,
                 [&](const std::string& msg) { app.ShowToast(msg, Palette::Cyan); },
                 0.0f, vpTopF, disp.x, vpHF, fonts.bold, fonts.mono);
-            if (wasOpenBefore && !overlayUi.IsOpen() && g_IsRealGta6Live &&
-                overlayCfg.kbmEnabled && overlayCfg.kbmAutoCaptureMouse) {
-                RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
-                kbmEngine.SetMouseLocked(true, &vr);
-            }
             if (ovChanged) {
                 overlayCfg.Save();
                 mediaRecorder.UpdateLiveAudioControls(overlayCfg);

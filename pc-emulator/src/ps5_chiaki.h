@@ -530,6 +530,9 @@ public:
             regSetRawStr(hkSet, L"fullscreen_doubleclick", L"false");
             regSetRawStr(hkSet, L"disconnect_action", cfg.sleepOnDisconnect ? L"sleep" : L"nothing");
             regSetRawStr(hkSet, L"keyboard_enabled", L"true");
+            // Compositor mode keeps Aetherix foreground while Chiaki is behind it.
+            // Chiaki's SDL controller manager otherwise ignores the virtual pad.
+            regSetRawStr(hkSet, L"allow_joystick_background_events", L"true");
             regSetRawStr(hkSet, L"mouse_touch_enabled", L"false");
 
             int gx = static_cast<int>(initialViewportRect.left) + 8;

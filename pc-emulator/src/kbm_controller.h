@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "real_gta6_config.h"
+#include "kbm_focus_policy.h"
 
 namespace vicebox {
 
@@ -183,7 +184,16 @@ public:
                 plug.ProductId     = 0x09CC; // DualShock 4 v2 (natively recognized by chiaki-ng SDL!)
                 if (SyncIoctl(h, kIoctlPluginTarget, &plug, sizeof(plug))) {
                     WaitReadyReq wr{ sizeof(WaitReadyReq), ser };
-                    SyncIoctl(h, kIoctlWaitDeviceReady, &wr, sizeof(wr));
+                    if (!SyncIoctl(h, kIoctlWaitDeviceReady, &wr, sizeof(wr))) {
+                        // Old drivers do not implement WAIT_DEVICE_READY; other
+                        // failures must not masquerade as a working controller.
+                        DWORD error = GetLastError();
+                        if (error != ERROR_INVALID_PARAMETER) {
+                            UnplugTargetReq unplug{ sizeof(UnplugTargetReq), ser };
+                            SyncIoctl(h, kIoctlUnplugTarget, &unplug, sizeof(unplug));
+                            continue;
+                        }
+                    }
                     hBus_ = h;
                     serial_ = ser;
                     opened = true;
@@ -244,11 +254,17 @@ private:
                     ok = GetOverlappedResult(h, &ov, &br, FALSE);
                 } else {
                     CancelIoEx(h, &ov);
+                    // The OVERLAPPED and input buffer must remain alive until
+                    // cancellation completes, even when the wait times out.
+                    GetOverlappedResult(h, &ov, &br, TRUE);
+                    SetLastError(ERROR_TIMEOUT);
                     ok = FALSE;
                 }
             }
         }
+        DWORD error = ok ? ERROR_SUCCESS : GetLastError();
         CloseHandle(ov.hEvent);
+        if (!ok) SetLastError(error);
         return ok != FALSE;
     }
 
@@ -288,7 +304,8 @@ public:
         rid.usUsage     = 0x02; // HID_USAGE_GENERIC_MOUSE
         rid.dwFlags     = RIDEV_INPUTSINK;
         rid.hwndTarget  = hostHwnd_;
-        RegisterRawInputDevices(&rid, 1, sizeof(rid));
+        rawInputReady_ = RegisterRawInputDevices(&rid, 1, sizeof(rid)) != FALSE;
+        rawInputError_ = rawInputReady_ ? 0 : GetLastError();
         vigemInstalledCache_.store(vigem_proto::ViGEmDs4Device::IsDriverInstalled());
     }
 
@@ -305,6 +322,17 @@ public:
 
     bool IsViGEmInstalled() const { return vigemInstalledCache_.load(); }
     bool IsMouseLocked() const { return mouseLocked_.load(); }
+    bool IsRawInputReady() const { return rawInputReady_; }
+    DWORD RawInputError() const { return rawInputError_; }
+
+    bool IsGameForeground() const {
+        HWND fg = GetForegroundWindow();
+        if (!fg) return false;
+        HWND ch = targetChiakiHwnd_.load();
+        HWND root = GetAncestor(fg, GA_ROOT);
+        return fg == hostHwnd_ || root == hostHwnd_ ||
+               (ch && (fg == ch || root == ch || IsChild(ch, fg)));
+    }
     bool IsInstallingViGEm() const { return installingVigem_.load(); }
 
     std::string GetInstallStatus() const {
@@ -405,13 +433,14 @@ public:
                 SetCursorPos(cx, cy);
             }
             if (!wasLocked) {
-                while (ShowCursor(FALSE) >= 0) {}
+                cursorHideCalls_ = 0;
+                do { ++cursorHideCalls_; } while (ShowCursor(FALSE) >= 0);
                 ClearMouseSamples();
             }
         } else {
             if (wasLocked) {
                 ClipCursor(nullptr);
-                while (ShowCursor(TRUE) < 0) {}
+                while (cursorHideCalls_ > 0) { ShowCursor(TRUE); --cursorHideCalls_; }
                 ClearMouseSamples();
             }
         }
@@ -616,6 +645,8 @@ private:
             return static_cast<BYTE>(std::clamp<long>(std::lround(128.0f + v * 127.0f), 0L, 255L));
         };
 
+        double nextViGEmRetryMs = 0.0;
+
         while (!stopWorker_.load()) {
             const double tNow = NowQpcMs();
             const float dtSec = std::clamp(static_cast<float>((tNow - tPrev) * 0.001), 0.0005f, 0.025f);
@@ -641,7 +672,8 @@ private:
 
             // Decide active backend: ViGEmBus Virtual DS4 (True 360° Analog) vs Built-In Bridge
             bool wantViGEm = (cfg.kbmBackend == 2) || (cfg.kbmBackend == 0 && vigemInstalledCache_.load());
-            if (wantViGEm && !vigem_.IsConnected()) {
+            if (wantViGEm && !vigem_.IsConnected() && tNow >= nextViGEmRetryMs) {
+                nextViGEmRetryMs = tNow + 5000.0;
                 if (vigem_proto::ViGEmDs4Device::IsDriverInstalled()) {
                     vigemInstalledCache_.store(true);
                     vigem_.Connect();
@@ -654,10 +686,8 @@ private:
             const bool useViGEm = vigem_.IsConnected();
 
             // Check whether input should actively drive the game right now
-            HWND fg = GetForegroundWindow();
             HWND ch = targetChiakiHwnd_.load();
-            bool appFocused = (fg == hostHwnd_ || (hostHwnd_ && IsChild(hostHwnd_, fg)) || (ch && (fg == ch || IsChild(ch, fg))));
-            bool activeInput = appFocused && !uOpen;
+            bool activeInput = IsGameForeground() && !uOpen;
 
             std::array<bool, kPadActionCount> pressed{};
             if (activeInput) {
@@ -899,6 +929,10 @@ private:
     std::atomic<bool> running_{ false };
     std::atomic<bool> stopWorker_{ false };
     std::atomic<bool> mouseLocked_{ false };
+    bool rawInputReady_ = false;
+    DWORD rawInputError_ = 0;
+    int cursorHideCalls_ = 0; // ShowCursor's counter belongs to the UI thread
+
     std::atomic<bool> vigemInstalledCache_{ false };
 
     std::mutex sampleMu_;

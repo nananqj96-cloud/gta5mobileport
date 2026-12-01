@@ -844,6 +844,12 @@ private:
         ImGui::SameLine(370.0f);
         if (ImGui::Checkbox("Click Game to Lock & Hide Cursor ([Esc] unlocks)", &cfg.kbmAutoCaptureMouse)) changed = true;
 
+        ImGui::TextWrapped("Click the game to capture the mouse. Esc releases it; F8 toggles capture. Alt-Tab remains available.");
+        if (!kbm.IsRawInputReady()) {
+            ImGui::TextWrapped("Raw mouse input registration failed (Windows error %lu); mouse look cannot work.",
+                               static_cast<unsigned long>(kbm.RawInputError()));
+        }
+
         // Prominent 1-Click ViGEmBus Callout when not yet installed (explains WHY this makes turning 100% analog smooth!)
         if (!pad.vigemInstalled) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.07f, 0.26f, 0.92f));
