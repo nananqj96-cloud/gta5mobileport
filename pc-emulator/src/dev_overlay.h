@@ -115,7 +115,8 @@ public:
                            bool forEmbed = false,
                            std::function<void(const std::string&)> onOutputLine = nullptr,
                            bool suppressDevTools = false,
-                           const RECT* initialRect = nullptr) {
+                           const RECT* initialRect = nullptr,
+                           bool allowShellFallback = true) {
         if (!IsExeFilePath(utf8Path)) {
             outError = "Selected file is not a Windows .exe executable.";
             return false;
@@ -211,6 +212,11 @@ public:
         } else {
             if (hPipeWrite) { CloseHandle(hPipeWrite); hPipeWrite = nullptr; }
             if (hPipeRead) { CloseHandle(hPipeRead); hPipeRead = nullptr; }
+            if (!allowShellFallback) {
+                if (hJob) CloseHandle(hJob);
+                outError = "Unable to start this executable without an external elevation prompt.";
+                return false;
+            }
             // Fallback for UAC-manifested executables
             std::wstring wArgs = Utf8ToWideLocal(utf8Args);
             SHELLEXECUTEINFOW sei{};

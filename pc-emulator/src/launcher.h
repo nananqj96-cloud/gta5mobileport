@@ -54,6 +54,9 @@ struct EmulatorConfig {
     std::string savedGamertag;
     std::string psPlusTier = "Extra";
 
+    bool customDevMode = false;
+    bool customEnableAll = true;
+
     // Foxxy Developer Mode (only accessible when signed in as "Foxxy")
     bool devGta6Enabled     = false;
     bool devFitAnyExe       = false; // fitanyexe: Play GTA VI intro .mp4 first, then embed selected .exe INSIDE emulator GUI (chrome stripped)
@@ -364,6 +367,8 @@ inline void SaveConfig(const EmulatorConfig& cfg) {
     f << "optimizationMode=" << (cfg.optimizationMode ? 1 : 0) << "\n";
     f << "lookSensitivity=" << cfg.lookSensitivity << "\n";
     f << "psPlusTier=" << cfg.psPlusTier << "\n";
+    f << "customDevMode=" << (cfg.customDevMode ? 1 : 0) << "\n";
+    f << "customEnableAll=" << (cfg.customEnableAll ? 1 : 0) << "\n";
     f << "devGta6Enabled=" << (cfg.devGta6Enabled ? 1 : 0) << "\n";
     f << "devFitAnyExe=" << (cfg.devFitAnyExe ? 1 : 0) << "\n";
     f << "devGta6ExePath=" << cfg.devGta6ExePath << "\n";
@@ -410,6 +415,8 @@ inline void LoadConfig(EmulatorConfig& cfg) {
                 else if (k == "optimizationMode") cfg.optimizationMode = (std::stoi(v) != 0);
                 else if (k == "lookSensitivity") cfg.lookSensitivity = std::max(20, std::min(300, std::stoi(v)));
                 else if (k == "psPlusTier") cfg.psPlusTier = v;
+                else if (k == "customDevMode") cfg.customDevMode = (std::stoi(v) != 0);
+                else if (k == "customEnableAll") cfg.customEnableAll = (std::stoi(v) != 0);
                 else if (k == "devGta6Enabled") cfg.devGta6Enabled = (std::stoi(v) != 0);
                 else if (k == "devFitAnyExe" || k == "fitanyexe") cfg.devFitAnyExe = (std::stoi(v) != 0);
                 else if (k == "devGta6ExePath") cfg.devGta6ExePath = v;

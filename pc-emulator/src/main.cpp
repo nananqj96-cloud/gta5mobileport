@@ -20,6 +20,7 @@
 #include "hw_monitor.h"
 #include "local_server.h"
 #include "launcher.h"
+#include "dev_library.h"
 #include "webview_host.h"
 #include "exe_embed_host.h"
 #include "ps5_wizard_ui.h"
@@ -428,6 +429,11 @@ struct AppState {
     // Launch Sequence overlay
     bool launching = false;
     bool launchDispatched = false;
+    bool strictEmbeddedLaunch = false;
+    bool customExeSession = false;
+    bool autoCrossPending = false;
+    HWND autoCrossHwnd = nullptr;
+    ULONGLONG autoCrossReleaseAt = 0;
     float launchProgress = 0.0f;
     float launchOverlayAlpha = 0.0f;
     std::string launchTargetUrl;
@@ -1864,6 +1870,7 @@ static void TriggerConsoleLaunch(AppState& app, LocalHttpServer& server,
         app.launchAccent = (std::strcmp(emulatedGame, "all") == 0) ? kDevGold : GetConsoleAccent(ct);
     }
 
+    app.strictEmbeddedLaunch = false;
     app.launching = true;
     app.launchDispatched = false;
     app.launchProgress = 0.0f;
@@ -2290,13 +2297,13 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
             if (realGta6.IsSessionActive() || realGta6.IsConnecting() || exeHost.IsActive()) {
                 app.ShowToast("Close the current embedded session first.", kDevGold);
             } else {
-                ExpandWindowForViewport(g_hWnd);
-                RECT rc{}; GetClientRect(g_hWnd, &rc);
-                const std::string url = "https://arcadino.com/game/supermarket-simulator/";
-                if (!viewportHost.OpenUrl(url, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top))
-                    app.ShowToast("WebView2 is required to open the game inside Aetherix.", kDevGold);
-                else
-                    app.PushLog("[GAME] Opening third-party Supermarket Simulator page in the embedded viewport.");
+                app.strictEmbeddedLaunch = true;
+                app.launchTargetUrl = "https://arcadino.com/game/supermarket-simulator/";
+                app.launchBannerTitle = "SUPERMARKET SIMULATOR";
+                app.launchSubtitle = "Preparing the third-party game page...";
+                app.launchAccent = Palette::VicePink;
+                app.launchProgress = 0.0f; app.launchDispatched = false; app.launching = true;
+                sfx.Play(SfxId::Launch, 0.85f);
             }
         }
     }
@@ -2803,7 +2810,7 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
                             SharedEmulatorState& shared, std::mutex& sharedMu,
                             RealGta6OverlayConfig& overlayCfg, EmbeddedViewportHost& viewportHost,
                             EmbeddedExeHost& exeHost, RealGta6Controller& realGta6,
-                            float areaX, float areaY, float areaW, float areaH, float alpha) {
+                            DevTargetController& devCtrl, float areaX, float areaY, float areaW, float areaH, float alpha) {
     const SaasTheme& th = GetActiveTheme();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float padX = 28.0f;
@@ -2858,7 +2865,8 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
             RECT vpRect = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
             std::string err;
             if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
-                app.PushLog("[PS5] Settings quick launch: connecting with saved settings.");
+                app.autoCrossPending = true;
+                app.PushLog("[PS5] Settings quick launch: connecting with saved settings; Cross queued.");
                 app.ShowToast("Connecting to PS5 inside Aetherix...", Palette::Emerald);
                 sfx.Play(SfxId::Launch, 0.90f);
             } else app.ShowToast(err, Palette::VicePink);
@@ -3091,6 +3099,135 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
 
     ImGui::SetCursorPos(ImVec2(0.0f, cardsTopLocal + cardH + 14.0f));
     ImGui::Dummy(ImVec2(availW, 4.0f));
+
+    // A small persistent library, available to every user (not the Foxxy-only studio).
+    ImGui::SetCursorPos(ImVec2(0.0f, cardsTopLocal + cardH + 28.0f));
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::PushFont(fonts.subtitle);
+    ImGui::TextUnformatted("Dev Mode  /  Custom Game Library");
+    ImGui::PopFont();
+    if (ImGui::Checkbox("Enable Dev Mode", &app.config.customDevMode)) changed = true;
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Enable All by default", &app.config.customEnableAll)) changed = true;
+    ImGui::TextWrapped("Only run HTML and executables you trust. Native EXEs are not sandboxed; some games cannot be embedded.");
+    if (app.config.customDevMode) {
+        static const std::filesystem::path libraryPath = std::filesystem::path(GetConfigFilePath()).parent_path() / L"custom_games.txt";
+        static std::vector<DevGame> games = LoadDevLibrary(libraryPath);
+        static char name[128] = {};
+        static char content[65536] = {};
+        static int kind = 0;
+        static int editing = -1;
+        static bool enabled = true;
+        static bool initialize = true;
+        if (initialize) { enabled = app.config.customEnableAll; initialize = false; }
+        const char* types[] = { "Web link", "HTML source", "Windows .exe" };
+        ImGui::SetNextItemWidth(300.0f);
+        ImGui::InputTextWithHint("Name", "Game name", name, sizeof(name));
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::Combo("Type", &kind, types, 3);
+        if (kind == 1) {
+            ImGui::TextUnformatted("HTML source (saved locally)");
+            ImGui::InputTextMultiline("##custom_content", content, sizeof(content), ImVec2(-1, 120));
+        } else {
+            ImGui::SetNextItemWidth(std::max(300.0f, availW - 165.0f));
+            ImGui::InputTextWithHint("##custom_content", kind == 0 ? "https://..." : "C:\\Games\\game.exe", content, sizeof(content));
+            if (kind == 2) {
+                ImGui::SameLine();
+                if (ImGui::Button("Browse...")) {
+                    std::string picked = PickCustomFileDialog(g_hWnd);
+                    if (!picked.empty()) std::snprintf(content, sizeof(content), "%s", picked.c_str());
+                }
+            }
+        }
+        ImGui::Checkbox("Entry enabled", &enabled);
+        if (ImGui::Button(editing >= 0 ? "Save changes" : "Add game", ImVec2(140, 32))) {
+            std::string value(content), gameName(name);
+            bool valid = !gameName.empty() && !value.empty();
+            if (kind == 0) valid = valid && (value.rfind("https://", 0) == 0 || value.rfind("http://", 0) == 0);
+            if (kind == 2) valid = valid && IsExeFilePath(value);
+            if (!valid) app.ShowToast("Enter a name and a valid URL, HTML, or .exe path.", kDevGold);
+            else if (editing < 0 && games.size() >= 256) app.ShowToast("Library limit reached.", kDevGold);
+            else {
+                DevGame g{gameName, kind, value, enabled};
+                auto updated = games;
+                if (editing >= 0 && editing < static_cast<int>(updated.size())) updated[editing] = std::move(g);
+                else updated.push_back(std::move(g));
+                if (SaveDevLibrary(libraryPath, updated)) {
+                    games = std::move(updated); editing = -1; name[0] = content[0] = 0;
+                    enabled = app.config.customEnableAll;
+                    app.ShowToast("Game saved to your library.", Palette::Emerald);
+                } else app.ShowToast("Could not save the game library.", Palette::VicePink);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("New", ImVec2(90, 32))) {
+            editing = -1; name[0] = content[0] = 0; kind = 0; enabled = app.config.customEnableAll;
+        }
+        ImGui::Spacing();
+        ImGui::TextUnformatted("YOUR LIBRARY");
+        for (size_t i = 0; i < games.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            DevGame& g = games[i];
+            ImGui::Separator();
+            // An automatically generated initial is used as the fallback logo.
+            ImGui::TextColored(Palette::Cyan, "[%c]", g.name.empty() ? '?' : g.name[0]);
+            ImGui::SameLine();
+            ImGui::Text("%s  |  %s%s", g.name.c_str(), types[g.kind], g.enabled ? "" : "  |  disabled");
+            ImGui::BeginDisabled(!g.enabled || app.launching);
+            if (ImGui::Button("Play")) {
+                if (realGta6.IsSessionActive() || realGta6.IsConnecting() || exeHost.IsActive()) {
+                    app.ShowToast("Close the current embedded session first.", kDevGold);
+                } else if (g.kind == 2) {
+                    std::string err;
+                    ExpandWindowForViewport(g_hWnd);
+                    RECT rc{}; GetClientRect(g_hWnd, &rc);
+                    RECT target = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+                    if (devCtrl.LaunchExeWithArgs(g.content, "", err, true, nullptr, true, &target, false)) {
+                        viewportHost.Hide();
+                        app.customExeSession = true;
+                        exeHost.BeginAttach(&devCtrl, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top, 0, false);
+                        app.PushLog("[DEV MODE] Starting trusted native game: " + g.name);
+                    } else app.ShowToast(err, Palette::VicePink);
+                } else {
+                    std::string url = g.content;
+                    bool htmlOk = true;
+                    if (g.kind == 1) {
+                        auto htmlPath = libraryPath.parent_path() / L"custom_game.html";
+                        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+                        out.write(g.content.data(), static_cast<std::streamsize>(g.content.size()));
+                        out.close(); htmlOk = static_cast<bool>(out);
+                        url = FileUrlFromUtf8Path(htmlPath.u8string());
+                    }
+                    if (!htmlOk) app.ShowToast("Could not write local HTML file.", Palette::VicePink);
+                    else {
+                        app.strictEmbeddedLaunch = true;
+                        app.launchTargetUrl = url;
+                        app.launchBannerTitle = "BOOTING CUSTOM GAME";
+                        app.launchSubtitle = "Preparing your embedded workspace...";
+                        app.launchAccent = Palette::Cyan;
+                        app.launchProgress = 0.0f; app.launchDispatched = false; app.launching = true;
+                        sfx.Play(SfxId::Launch, 0.85f);
+                    }
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Edit")) {
+                editing = static_cast<int>(i); kind = g.kind; enabled = g.enabled;
+                std::snprintf(name, sizeof(name), "%s", g.name.c_str());
+                std::snprintf(content, sizeof(content), "%s", g.content.c_str());
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove")) {
+                auto updated = games; updated.erase(updated.begin() + i);
+                if (SaveDevLibrary(libraryPath, updated)) { games = std::move(updated); editing = -1; }
+                else app.ShowToast("Could not save the game library.", Palette::VicePink);
+                ImGui::PopID(); break;
+            }
+            ImGui::PopID();
+        }
+    }
 
     if (changed) {
         SaveConfig(app.config);
@@ -3573,7 +3710,7 @@ static void RenderLaunchOverlay(AppState& app, const FontSet& fonts, SoundEngine
     if (app.launchOverlayAlpha < 0.01f) return;
 
     if (app.launching) {
-        const bool useEmbedded = (app.config.viewportMode <= 1) && viewportHost.IsSupportedBuild();
+        const bool useEmbedded = (app.strictEmbeddedLaunch || app.config.viewportMode <= 1) && viewportHost.IsSupportedBuild();
         app.launchProgress += dt * (useEmbedded ? 1.25f : 0.72f);
         if (app.launchProgress >= 1.0f && !app.launchDispatched) {
             app.launchDispatched = true;
@@ -3602,6 +3739,11 @@ static void RenderLaunchOverlay(AppState& app, const FontSet& fonts, SoundEngine
                 }
             }
 
+            if (app.strictEmbeddedLaunch) {
+                app.launching = false;
+                app.ShowToast("WebView2 is required for an embedded game.", kDevGold);
+                return;
+            }
             // Fallback / User-selected External Window Mode
             app.launchViewportStatus = LaunchGameViewport(
                 app.launchTargetUrl, app.config.viewportMode, app.config.optimizationMode);
@@ -3631,7 +3773,7 @@ static void RenderLaunchOverlay(AppState& app, const FontSet& fonts, SoundEngine
     dl->AddText(ImVec2(c0.x + (bw - tSz.x) * 0.5f, c0.y + 144.0f), ColAlpha(Palette::TextHi, a), title);
     ImGui::PopFont();
 
-    const bool useEmbedded = (app.config.viewportMode <= 1) && viewportHost.IsSupportedBuild();
+    const bool useEmbedded = (app.strictEmbeddedLaunch || app.config.viewportMode <= 1) && viewportHost.IsSupportedBuild();
     const char* stage = (p < 0.35f) ? app.launchSubtitle.c_str()
                       : (p < 0.72f) ? "Syncing Local COOP/COEP Proxy & PC Enhancement Layer..."
                       : (p < 0.99f) ? (useEmbedded ? "Mounting Embedded WebGPU Emulator Viewport..."
@@ -3851,7 +3993,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         [&](const std::string& url) {
             if (g_BorderlessFs) SetBorderlessFullscreen(g_hWnd, false);
             viewportHost.StopSession();
-            if (url == "https://arcadino.com/game/supermarket-simulator/") {
+            if (app.strictEmbeddedLaunch || url == "https://arcadino.com/game/supermarket-simulator/") {
                 app.PushLog("[VIEWPORT] WebView2 unavailable; game was not opened externally.");
                 app.ShowToast("Install WebView2 Runtime to play inside Aetherix.", kDevGold);
                 return;
@@ -3912,6 +4054,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                   ? "Grand Theft Auto VI closed — returned to launcher"
                                   : "PS5 Remote Play disconnected — returned to Real GTA 6 tab", kPs5Blue);
             } else {
+                if (app.customExeSession) {
+                    app.customExeSession = false;
+                    app.ShowToast(exeName + " closed.", Palette::Cyan);
+                    return;
+                }
                 ps5StatsOverlay.Hide();
                 std::string retRoute;
                 {
@@ -3933,6 +4080,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             if (realGta6.IsSessionActive()) {
                 realGta6.MarkAttachError(errMsg);
             } else {
+                if (app.customExeSession) {
+                    devCtrl.StopSession();
+                    app.customExeSession = false;
+                    app.ShowToast("Game could not be embedded: " + errMsg, Palette::VicePink);
+                }
                 std::lock_guard<std::mutex> lk(sharedMu);
                 sharedState.fitExeState = "error";
                 sharedState.fitExeError = errMsg;
@@ -4080,6 +4232,30 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                     }
                 }
             }
+
+            // The stream accepts controller input only after Chiaki has a stream window.
+            // Its configured K key maps to Cross; do not touch the physical controller.
+            if (app.autoCrossPending && realGta6.IsSessionActive() && exeHost.IsEmbedded()) {
+                HWND target = exeHost.GetTargetHwnd();
+                if (target && IsWindow(target)) {
+                    UINT vk = GetPadActionMeta(PadAction::Cross).chiakiVk;
+                    LPARAM keyData = 1 | (static_cast<LPARAM>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16);
+                    if (PostMessageW(target, WM_KEYDOWN, vk, keyData)) {
+                        app.autoCrossHwnd = target;
+                        app.autoCrossReleaseAt = GetTickCount64() + 150;
+                        app.PushLog("[PS5] Cross key queued to Chiaki stream window.");
+                    } else app.ShowToast("Could not send Cross to Chiaki.", Palette::VicePink);
+                    app.autoCrossPending = false;
+                }
+            }
+            if (app.autoCrossReleaseAt && GetTickCount64() >= app.autoCrossReleaseAt) {
+                UINT vk = GetPadActionMeta(PadAction::Cross).chiakiVk;
+                LPARAM keyData = 1 | (static_cast<LPARAM>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16) | (1LL << 30) | (1LL << 31);
+                if (IsWindow(app.autoCrossHwnd)) PostMessageW(app.autoCrossHwnd, WM_KEYUP, vk, keyData);
+                app.autoCrossReleaseAt = 0;
+                app.autoCrossHwnd = nullptr;
+            }
+            if (!realGta6.IsSessionActive()) app.autoCrossPending = false;
 
             // Keep global Real GTA 6 live flag & KBM engine synchronized
             g_IsRealGta6Live = exeHost.IsVisible() && realGta6.IsSessionActive();
@@ -4281,6 +4457,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                             ColAlpha(Palette::Cyan, 0.86f), ldSub);
                 ImGui::PopFont();
             }
+        } else if (app.screen == AppScreen::Login && elapsedTime < 1.8f) {
+            // First-run SaaS boot transition, before the login controls become interactive.
+            ImDrawList* boot = ImGui::GetWindowDrawList();
+            float fade = std::min(1.0f, std::min(elapsedTime * 3.0f, (1.8f - elapsedTime) * 3.0f));
+            ImVec2 center(disp.x * 0.5f, disp.y * 0.5f - 15.0f);
+            DrawSpinnerRing(boot, center, 34.0f, 4.0f, elapsedTime, Palette::Cyan, Palette::VicePink, fade);
+            const char* label = "A E T H E R I X";
+            ImVec2 size = ImGui::CalcTextSize(label);
+            boot->AddText(ImVec2(center.x - size.x * 0.5f, center.y + 53.0f), ColAlpha(Palette::TextHi, fade), label);
         } else if (app.screen == AppScreen::Login) {
             RenderLoginScreen(app, fonts, sfx, particles, sharedState, sharedMu, overlayCfg, disp.x, disp.y, dt, elapsedTime);
         } else {
@@ -4317,7 +4502,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                  },
                                  fonts.title, fonts.subtitle, fonts.bold, fonts.mono, combinedA);
             } else if (app.activeTab == 4) {
-                RenderConfigTab(app, fonts, sfx, sharedState, sharedMu, overlayCfg, viewportHost, exeHost, realGta6,
+                RenderConfigTab(app, fonts, sfx, sharedState, sharedMu, overlayCfg, viewportHost, exeHost, realGta6, devCtrl,
                                 wsX, wsY, wsW, wsH, combinedA);
             } else if (app.activeTab == 5) {
                 RenderLogTab(app, fonts, sfx, wsX, wsY, wsW, wsH, combinedA);
