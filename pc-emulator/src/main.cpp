@@ -4102,7 +4102,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             }
         },
         [&](const std::string& exeName) {
-            bool wasRealGta6 = realGta6.IsSessionActive();
+            // The worker may clear its active flag before the host sees the window exit.
+            bool wasRealGta6 = realGta6.IsSessionActive() || capturedChiakiHwnd != nullptr;
             if (wasRealGta6) {
                 capturedChiakiHwnd = nullptr;
                 gpuCompositor.StopCapture();

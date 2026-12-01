@@ -509,7 +509,7 @@ private:
 
         // 4. Embedded static web assets (/vbx/pc_overlay.js, /vbx/img/*.jpg, *.png)
         if (path.rfind("/vbx/", 0) == 0) {
-            ServeEmbedded(client, path, headOnly, false);
+            ServeEmbedded(client, path, headOnly, path == "/vbx/supermarket_fire.html");
             return;
         }
 

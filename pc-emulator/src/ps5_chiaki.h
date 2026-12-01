@@ -642,7 +642,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         status_.stats.active = false;
         status_.stats.connected = false;
-        if (!connected) {
+        if (!connected && status_.phase != RealGta6Phase::Error) {
             status_.phase = RealGta6Phase::Error;
             status_.phaseKey = "error";
             status_.message = "PS5 Remote Play could not establish a stream.";

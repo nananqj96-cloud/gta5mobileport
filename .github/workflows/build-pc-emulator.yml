@@ -38,6 +38,8 @@ jobs:
           if errorlevel 1 exit /b 1
           node pc-emulator\tests\supermarket_fire_test.js
           if errorlevel 1 exit /b 1
+          node pc-emulator\tests\supermarket_menu_test.js
+          if errorlevel 1 exit /b 1
           node pc-emulator\tests\supermarket_navigation_test.js
           if errorlevel 1 exit /b 1
 
