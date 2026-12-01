@@ -844,7 +844,10 @@ private:
         ImGui::SameLine(370.0f);
         if (ImGui::Checkbox("Click Game to Lock & Hide Cursor ([Esc] unlocks)", &cfg.kbmAutoCaptureMouse)) changed = true;
 
-        ImGui::TextWrapped("Click the game to capture the mouse. Esc releases it; F8 toggles capture. Alt-Tab remains available.");
+        ImGui::TextWrapped("%s Esc releases the mouse; F8 toggles capture. Alt-Tab remains available.",
+                           cfg.kbmAutoCaptureMouse ? "Click the game to capture the mouse." : "Click-to-capture is off; press F8 to capture.");
+        ImGui::Text("Mouse capture: %s | Raw mouse packets while captured: %llu", pad.mouseLocked ? "ON" : "OFF", kbm.RawMousePackets());
+        if (kbm.MouseCaptureError()) ImGui::TextWrapped("Mouse capture failed (Windows error %lu).", static_cast<unsigned long>(kbm.MouseCaptureError()));
         if (!kbm.IsRawInputReady()) {
             ImGui::TextWrapped("Raw mouse input registration failed (Windows error %lu); mouse look cannot work.",
                                static_cast<unsigned long>(kbm.RawInputError()));

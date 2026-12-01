@@ -7,6 +7,10 @@ inline bool KbmMayCapture(bool sessionVisible, bool enabled, bool foreground,
                           bool menuOpen, bool loading) {
     return sessionVisible && enabled && foreground && !menuOpen && !loading;
 }
+inline bool KbmAcceptClick(bool pending, bool withinViewport, bool onGameWindow,
+                           unsigned long long ageMs) {
+    return pending && withinViewport && onGameWindow && ageMs <= 500;
+}
 inline bool KbmMustRelease(bool locked, bool sessionVisible, bool enabled,
                            bool foreground, bool menuOpen, bool loading) {
     return locked && !KbmMayCapture(sessionVisible, enabled, foreground, menuOpen, loading);

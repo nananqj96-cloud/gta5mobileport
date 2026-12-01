@@ -306,11 +306,25 @@ public:
         rid.hwndTarget  = hostHwnd_;
         rawInputReady_ = RegisterRawInputDevices(&rid, 1, sizeof(rid)) != FALSE;
         rawInputError_ = rawInputReady_ ? 0 : GetLastError();
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpfnWndProc = MouseShieldProc;
+        wc.lpszClassName = L"AetherixKbmMouseShield";
+        wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        RegisterClassExW(&wc);
+        // A tiny almost-transparent input window sits under the pinned cursor.
+        // Chiaki is a separate process in direct-window mode, so hiding the
+        // cursor on the Aetherix UI thread alone cannot hide Chiaki's cursor.
+        mouseShield_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            wc.lpszClassName, L"", WS_POPUP, 0, 0, 12, 12, hostHwnd_, nullptr, wc.hInstance, nullptr);
+        if (mouseShield_) SetLayeredWindowAttributes(mouseShield_, 0, 1, LWA_ALPHA);
         vigemInstalledCache_.store(vigem_proto::ViGEmDs4Device::IsDriverInstalled());
     }
 
     void Shutdown() {
         SetMouseLocked(false);
+        if (mouseShield_) { DestroyWindow(mouseShield_); mouseShield_ = nullptr; }
         StopLoop();
         vigem_.Disconnect();
         if (installThread_.joinable()) installThread_.join();
@@ -360,15 +374,25 @@ public:
         }
     }
 
-    // Call from Win32 WndProc on WM_INPUT
+    // Call from Win32 WndProc on WM_INPUT, including while unlocked: raw
+    // button-down events are not lost if Chiaki receives a fast click between frames.
     void OnRawInput(LPARAM lParam) {
-        if (!mouseLocked_.load()) return;
         UINT sz = sizeof(RAWINPUT);
         RAWINPUT ri{};
         if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1)) {
             return;
         }
         if (ri.header.dwType == RIM_TYPEMOUSE) {
+            if (!mouseLocked_.load()) {
+                if (ri.data.mouse.usButtonFlags & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN)) {
+                    GetCursorPos(&pendingClickPoint_);
+                    pendingClickWindow_ = WindowFromPoint(pendingClickPoint_);
+                    pendingClickTime_ = GetTickCount64();
+                    pendingClick_ = true;
+                }
+                return;
+            }
+            ++rawMousePackets_;
             float dx = 0.0f;
             float dy = 0.0f;
             if (!(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
@@ -400,6 +424,19 @@ public:
         }
     }
 
+    bool ConsumeGameClick(const RECT& viewport) {
+        const bool pending = pendingClick_;
+        pendingClick_ = false;
+        HWND root = pendingClickWindow_ ? GetAncestor(pendingClickWindow_, GA_ROOT) : nullptr;
+        HWND chiaki = targetChiakiHwnd_.load();
+        return KbmAcceptClick(pending, PtInRect(&viewport, pendingClickPoint_) != FALSE,
+                              root && (root == hostHwnd_ || root == chiaki),
+                              GetTickCount64() - pendingClickTime_);
+    }
+
+    unsigned long long RawMousePackets() const { return rawMousePackets_.load(); }
+    DWORD MouseCaptureError() const { return mouseCaptureError_; }
+
     void ClearMouseSamples() {
         std::lock_guard<std::mutex> lk(sampleMu_);
         samples_.fill(MouseSample{});
@@ -429,8 +466,18 @@ public:
                 int cx = (r.left + r.right) / 2;
                 int cy = (r.top + r.bottom) / 2;
                 RECT centerPin{ cx - 1, cy - 1, cx + 1, cy + 1 };
-                ClipCursor(&centerPin);
+                if (!ClipCursor(&centerPin)) {
+                    mouseCaptureError_ = GetLastError();
+                    mouseLocked_.store(false);
+                    return;
+                }
+                mouseCaptureError_ = 0;
+                if (mouseShield_) {
+                    SetWindowPos(mouseShield_, HWND_TOP, cx - 6, cy - 6, 12, 12,
+                                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
                 SetCursorPos(cx, cy);
+                SetCursor(nullptr);
             }
             if (!wasLocked) {
                 cursorHideCalls_ = 0;
@@ -440,6 +487,7 @@ public:
         } else {
             if (wasLocked) {
                 ClipCursor(nullptr);
+                if (mouseShield_) ShowWindow(mouseShield_, SW_HIDE);
                 while (cursorHideCalls_ > 0) { ShowCursor(TRUE); --cursorHideCalls_; }
                 ClearMouseSamples();
             }
@@ -449,15 +497,17 @@ public:
     void UpdateClipRectIfLocked(const RECT& clipRect) {
         if (!mouseLocked_.load()) return;
         if (clipRect.right <= clipRect.left || clipRect.bottom <= clipRect.top) return;
-        if (clipRect.left == clipRect_.left && clipRect.top == clipRect_.top &&
-            clipRect.right == clipRect_.right && clipRect.bottom == clipRect_.bottom) {
-            return; // Avoid redundant 60Hz ClipCursor syscalls when window hasn't moved
-        }
+        const bool moved = clipRect.left != clipRect_.left || clipRect.top != clipRect_.top ||
+            clipRect.right != clipRect_.right || clipRect.bottom != clipRect_.bottom;
         clipRect_ = clipRect;
         int cx = (clipRect_.left + clipRect_.right) / 2;
         int cy = (clipRect_.top + clipRect_.bottom) / 2;
         RECT centerPin{ cx - 1, cy - 1, cx + 1, cy + 1 };
-        ClipCursor(&centerPin);
+        if (moved) ClipCursor(&centerPin);
+        // The direct-mode watchdog can raise Chiaki above this window. Reassert
+        // the shield only while the game is foreground, without activating it.
+        if (mouseShield_ && IsGameForeground())
+            SetWindowPos(mouseShield_, HWND_TOP, cx - 6, cy - 6, 12, 12, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     VirtualPadState GetLiveState() const {
@@ -520,6 +570,13 @@ public:
     }
 
 private:
+    static LRESULT CALLBACK MouseShieldProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_SETCURSOR) { SetCursor(nullptr); return TRUE; }
+        if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) return 0;
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
     static bool DownloadFileHttps(const wchar_t* host, const wchar_t* path, const std::wstring& destPath) {
         HINTERNET hSession = WinHttpOpen(L"ViceBoxX-ViGEmInstaller/3.4",
                                          WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -929,6 +986,13 @@ private:
     std::atomic<bool> running_{ false };
     std::atomic<bool> stopWorker_{ false };
     std::atomic<bool> mouseLocked_{ false };
+    HWND mouseShield_ = nullptr;
+    POINT pendingClickPoint_{};
+    HWND pendingClickWindow_ = nullptr;
+    ULONGLONG pendingClickTime_ = 0;
+    bool pendingClick_ = false; // UI thread only
+    std::atomic<unsigned long long> rawMousePackets_{0};
+    DWORD mouseCaptureError_ = 0;
     bool rawInputReady_ = false;
     DWORD rawInputError_ = 0;
     int cursorHideCalls_ = 0; // ShowCursor's counter belongs to the UI thread

@@ -250,20 +250,6 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     }
     // Foreground is checked after the message queue drains, not during
     // WM_ACTIVATEAPP: at that point GetForegroundWindow can still be stale.
-    if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) &&
-        g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
-        if (g_OverlayCfg->kbmAutoCaptureMouse && !mouseLocked &&
-            KbmMayCapture(g_IsRealGta6Live, g_OverlayCfg->kbmEnabled, g_KbmEngine->IsGameForeground(),
-                          g_OverlayUi->IsOpen(), g_ViewportHost && g_ViewportHost->IsVisible())) {
-            int clickY = GET_Y_LPARAM(lParam);
-            if (clickY >= ActiveViewportTopOffset()) {
-                RECT vr = g_ExeHost ? g_ExeHost->GetViewportScreenRect(ActiveViewportTopOffset()) : RECT{};
-                g_KbmEngine->SetMouseLocked(true, (vr.right > vr.left) ? &vr : nullptr);
-                return 0;
-            }
-        }
-    }
-
     // While mouse is locked for KBM gameplay, block ImGui mouse hits & titlebar drag so
     // shooting (LMB) and aiming (RMB) NEVER click UI buttons or drag ViceBox X!
     bool swallowMouseForGame = mouseLocked && (
@@ -4391,17 +4377,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
         // =========================================================================
         const bool winFocused = kbmEngine.IsGameForeground();
-        // Direct-window mode sends clicks to Chiaki, not WndProc. Capture a fresh
-        // click inside the game viewport without forcing cross-process focus.
-        static bool prevGameClick = false;
-        bool gameClick = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-        if (gameClick && !prevGameClick && winFocused && g_IsRealGta6Live && overlayCfg.kbmEnabled &&
-            overlayCfg.kbmAutoCaptureMouse && !overlayUi.IsOpen() && !app.quickConnectLoading && !kbmEngine.IsMouseLocked()) {
-            POINT pt{}; GetCursorPos(&pt);
-            RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
-            if (PtInRect(&vr, pt)) kbmEngine.SetMouseLocked(true, &vr);
+        // RAWINPUTSINK receives button edges even when direct-mode Chiaki owns
+        // the click and even if a quick click starts and ends between frames.
+        RECT clickViewport = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+        bool gameClick = kbmEngine.ConsumeGameClick(clickViewport);
+        if (gameClick && overlayCfg.kbmAutoCaptureMouse && !kbmEngine.IsMouseLocked() &&
+            KbmMayCapture(g_IsRealGta6Live, overlayCfg.kbmEnabled, winFocused,
+                          overlayUi.IsOpen() || overlayUi.IsRebinding(), app.quickConnectLoading)) {
+            kbmEngine.SetMouseLocked(true, &clickViewport);
         }
-        prevGameClick = gameClick;
         const bool inRealGta6Context = g_IsRealGta6Live || (app.screen == AppScreen::Dashboard);
 
         bool f11Down = ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);
@@ -4504,6 +4488,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         const CompositorTelemetry compTel = gpuCompositor.GetTelemetry();
 
         ImGui_ImplDX11_NewFrame();
+        if (kbmEngine.IsMouseLocked()) io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        else io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
