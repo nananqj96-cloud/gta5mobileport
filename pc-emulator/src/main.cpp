@@ -1876,7 +1876,8 @@ static void TriggerConsoleLaunch(AppState& app, LocalHttpServer& server,
 // ==================== TAB 2: CONSOLE & EMULATOR SELECTOR ====================
 static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
                                ParticleSystem& particles, LocalHttpServer& server,
-                               SharedEmulatorState& shared, std::mutex& sharedMu,
+                               EmbeddedViewportHost& viewportHost, EmbeddedExeHost& exeHost,
+                               RealGta6Controller& realGta6, SharedEmulatorState& shared, std::mutex& sharedMu,
                                float areaX, float areaY, float areaW, float areaH,
                                float dt, float time, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2281,23 +2282,23 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
                     ColAlpha(Palette::TextMid, alpha), hwLine);
         ImGui::PopFont();
 
-        // Direct fallback button: opens active PS5 / Xbox / ViceOS Neo console menu straight in System Browser
-        const float fbW = 176.0f;
+        // Third-party web game: never fall back to an external browser.
+        const float fbW = 260.0f;
         const float fbH = 28.0f;
-        ImVec2 fbPos(bMax.x - fbW - 12.0f, bMin.y + (statusBarH - fbH) * 0.5f);
-        ImGui::SetCursorPos(fbPos);
-        ImGui::PushFont(fonts.mono);
-        char fbLbl[48];
-        std::snprintf(fbLbl, sizeof(fbLbl), "OPEN %s IN BROWSER", GetConsoleTag(ct));
-        if (ImGui::Button(fbLbl, ImVec2(fbW, fbH))) {
-            app.SyncToShared(shared, sharedMu, "gta5");
-            std::string directUrl = server.BaseUrl() + GetConsoleRoute(ct);
-            LaunchGameViewport(directUrl, 3, false);
-            sfx.Play(SfxId::Launch, 0.85f);
-            app.PushLog("[BROWSER] Opened direct console UI: " + directUrl);
-            app.ShowToast("Opened " + directUrl + " in default browser!", activeConCol);
+        ImGui::SetCursorPos(ImVec2(bMax.x - fbW - 12.0f, bMin.y + (statusBarH - fbH) * 0.5f));
+        if (ImGui::Button("Supermarket Simulator on Fire", ImVec2(fbW, fbH))) {
+            if (realGta6.IsSessionActive() || realGta6.IsConnecting() || exeHost.IsActive()) {
+                app.ShowToast("Close the current embedded session first.", kDevGold);
+            } else {
+                ExpandWindowForViewport(g_hWnd);
+                RECT rc{}; GetClientRect(g_hWnd, &rc);
+                const std::string url = "https://arcadino.com/game/supermarket-simulator/";
+                if (!viewportHost.OpenUrl(url, ActiveViewportTopOffset(), rc.right - rc.left, rc.bottom - rc.top))
+                    app.ShowToast("WebView2 is required to open the game inside Aetherix.", kDevGold);
+                else
+                    app.PushLog("[GAME] Opening third-party Supermarket Simulator page in the embedded viewport.");
+            }
         }
-        ImGui::PopFont();
     }
 }
 
@@ -2800,7 +2801,8 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
 // ==================== TAB 4: SETTINGS & THEME STUDIO ====================
 static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
                             SharedEmulatorState& shared, std::mutex& sharedMu,
-                            RealGta6OverlayConfig& overlayCfg,
+                            RealGta6OverlayConfig& overlayCfg, EmbeddedViewportHost& viewportHost,
+                            EmbeddedExeHost& exeHost, RealGta6Controller& realGta6,
                             float areaX, float areaY, float areaW, float areaH, float alpha) {
     const SaasTheme& th = GetActiveTheme();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2831,19 +2833,54 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
     const float availW = std::max(540.0f, ImGui::GetContentRegionAvail().x - 10.0f);
     auto SPos = [&](float lx, float ly) { return ImVec2(winOrig.x + lx, winOrig.y + ly - scY); };
 
+    // Connect using the same saved settings and embedded host as the PS5 tab.
+    {
+        const float panelH = 92.0f;
+        DrawGlassCard(cdl, SPos(0.0f, 0.0f), SPos(availW, panelH), 14.0f,
+                      ImVec4(0.95f, 0.16f, 0.20f, 1.0f), 0.18f, alpha, false);
+        cdl->AddText(SPos(18.0f, 12.0f), ColAlpha(th.textPrimary, alpha), "PS5 Remote Play quick launch");
+        cdl->AddText(nullptr, 12.5f, SPos(18.0f, 37.0f), ColAlpha(th.textSecondary, alpha),
+                     "Connect with your saved PS5 pairing and stream settings.");
+        ImGui::SetCursorPos(ImVec2(std::max(18.0f, availW - 240.0f), 25.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.70f, 0.07f, 0.10f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.90f, 0.12f, 0.16f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.52f, 0.04f, 0.07f, 1.0f));
+        const bool busy = realGta6.IsConnecting() || realGta6.IsSessionActive();
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("LAUNCH CHIAKI", ImVec2(220.0f, 42.0f))) {
+            if (!realGta6.GetCredsCopy().IsComplete()) {
+                app.ShowToast("Pair your PS5 in the Real GTA 6 tab first.", kDevGold);
+            } else if (exeHost.IsActive()) {
+                app.ShowToast("Close the current embedded session first.", kDevGold);
+            } else {
+            if (viewportHost.IsVisible()) viewportHost.Hide();
+            ExpandWindowForViewport(g_hWnd);
+            RECT vpRect = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+            std::string err;
+            if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
+                app.PushLog("[PS5] Settings quick launch: connecting with saved settings.");
+                app.ShowToast("Connecting to PS5 inside Aetherix...", Palette::Emerald);
+                sfx.Play(SfxId::Launch, 0.90f);
+            } else app.ShowToast(err, Palette::VicePink);
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::PopStyleColor(3);
+    }
+
     // ---- SECTION 1: LIVE SAAS THEME STUDIO (5 PRO THEMES) ----
     {
         const float studioH = 158.0f;
-        ImVec2 st0 = SPos(0.0f, 0.0f), st1 = SPos(availW, studioH);
+        ImVec2 st0 = SPos(0.0f, 104.0f), st1 = SPos(availW, 104.0f + studioH);
         DrawGlassCard(cdl, st0, st1, 14.0f, th.accentPrimary, 0.16f, alpha, false);
         ImGui::PushFont(fonts.bold);
-        cdl->AddText(SPos(18.0f, 12.0f), ColAlpha(th.textPrimary, alpha), "Workspace Theme Studio");
+        cdl->AddText(SPos(18.0f, 116.0f), ColAlpha(th.textPrimary, alpha), "Workspace Theme Studio");
         ImGui::PopFont();
-        cdl->AddText(nullptr, 12.5f, SPos(210.0f, 14.0f), ColAlpha(th.textMuted, alpha),
+        cdl->AddText(nullptr, 12.5f, SPos(210.0f, 118.0f), ColAlpha(th.textMuted, alpha),
                      "Instant live re-skinning across Workspace, [U] Control Center, PS5 Wizard & Starfield");
 
         RenderThemeStudioStrip(
-            cdl, SPos(14.0f, 36.0f), availW - 28.0f, overlayCfg, sfx,
+            cdl, SPos(14.0f, 140.0f), availW - 28.0f, overlayCfg, sfx,
             [&](const std::string& m, ImVec4 c) { app.ShowToast(m, c); },
             fonts.bold, fonts.mono, alpha);
     }
@@ -2851,7 +2888,7 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
     bool changed = false;
     const float gap = 18.0f;
     const float colW = (availW - gap) * 0.5f;
-    const float cardsTopLocal = 172.0f;
+    const float cardsTopLocal = 276.0f;
     const float cardH = 446.0f;
 
     // Left Glass Panel: GTA V Graphics & Performance
@@ -3814,6 +3851,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         [&](const std::string& url) {
             if (g_BorderlessFs) SetBorderlessFullscreen(g_hWnd, false);
             viewportHost.StopSession();
+            if (url == "https://arcadino.com/game/supermarket-simulator/") {
+                app.PushLog("[VIEWPORT] WebView2 unavailable; game was not opened externally.");
+                app.ShowToast("Install WebView2 Runtime to play inside Aetherix.", kDevGold);
+                return;
+            }
             std::string via = LaunchGameViewport(url, 2, app.config.optimizationMode);
             app.PushLog("[VIEWPORT] WebView2 unavailable — opened external window via " + via);
             app.ShowToast("WebView2 runtime missing — opened in external window", kDevGold);
@@ -4265,7 +4307,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                   overlayCfg, overlayUi,
                                   wsX, wsY, wsW, wsH, dt, combinedA);
             } else if (app.activeTab == 2) {
-                RenderEmulatorsTab(app, fonts, sfx, particles, httpServer, sharedState, sharedMu,
+                RenderEmulatorsTab(app, fonts, sfx, particles, httpServer, viewportHost, exeHost, realGta6, sharedState, sharedMu,
                                    wsX, wsY, wsW, wsH, dt, elapsedTime, combinedA);
             } else if (app.activeTab == 3) {
                 RenderUpdatesTab(wsX, wsY, wsW, wsH, app.updatesFilterIdx, sfx,
@@ -4275,7 +4317,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                  },
                                  fonts.title, fonts.subtitle, fonts.bold, fonts.mono, combinedA);
             } else if (app.activeTab == 4) {
-                RenderConfigTab(app, fonts, sfx, sharedState, sharedMu, overlayCfg,
+                RenderConfigTab(app, fonts, sfx, sharedState, sharedMu, overlayCfg, viewportHost, exeHost, realGta6,
                                 wsX, wsY, wsW, wsH, combinedA);
             } else if (app.activeTab == 5) {
                 RenderLogTab(app, fonts, sfx, wsX, wsY, wsW, wsH, combinedA);
