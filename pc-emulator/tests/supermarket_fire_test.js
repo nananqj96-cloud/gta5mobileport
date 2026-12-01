@@ -40,4 +40,14 @@ vm.runInContext('ignite()', sandbox);
 const burning = vm.runInContext('burning', sandbox); assert(burning, 'fire starts');
 hits = [{object:burning}]; handlers.keydown({key:'e',repeat:false});
 assert.equal(vm.runInContext('burning', sandbox), null, 'fire can be extinguished');
-console.log('upstream game startup, interaction, controller and fire smoke tests passed');
+// Restocking charges once, restores products, and cannot charge for a full shelf.
+vm.runInContext('products[0].visible=false; restock()', sandbox);
+assert.equal(vm.runInContext('cash', sandbox), 480);
+assert.equal(vm.runInContext('products[0].visible', sandbox), true);
+vm.runInContext('restock()', sandbox);
+assert.equal(vm.runInContext('cash', sandbox), 480);
+// Movement changes the actual camera, not just the interface.
+const before = vm.runInContext('camera.position.z', sandbox);
+handlers.keydown({key:'w',repeat:false}); gamepads=[]; frames.shift()(); handlers.keyup({key:'w'});
+assert(vm.runInContext('camera.position.z', sandbox) < before, 'W moves through the 3D world');
+console.log('upstream game startup, movement, interaction, restocking, controller and fire smoke tests passed');
