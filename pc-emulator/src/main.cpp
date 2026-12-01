@@ -1066,7 +1066,7 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
                 } else if (b.action == 5) {
                     if (mediaRecorder.IsRecording()) {
                         mediaRecorder.StopRecording();
-                        app.ShowToast("Saved MP4 recording to Documents\\Aetherix Recordings!", th.success);
+                        { auto st = mediaRecorder.GetStatus(); app.ShowToast(st.lastError.empty() ? "Recording saved: " + st.lastSavedPath : "Recorder error: " + st.lastError, st.lastError.empty() ? th.success : th.danger); }
                     } else {
                         int rw = gpuCompositor.GetOutputWidth();
                         int rh = gpuCompositor.GetOutputHeight();
@@ -4017,7 +4017,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             mediaRecorder.StopRecording();
             std::string saved = mediaRecorder.GetStatus().lastSavedPath;
             app.PushLog("[RECORDER] Stopped recording -> " + saved);
-            app.ShowToast("Saved MP4 recording to Documents\\Aetherix Recordings!", Palette::Emerald);
+            { auto st = mediaRecorder.GetStatus(); app.ShowToast(st.lastError.empty() ? "Recording saved: " + st.lastSavedPath : "Recorder error: " + st.lastError, st.lastError.empty() ? Palette::Emerald : Palette::VicePink); }
         } else {
             int rw = gpuCompositor.GetOutputWidth();
             int rh = gpuCompositor.GetOutputHeight();

@@ -1469,12 +1469,23 @@ private:
         ImGui::PopStyleColor();
         ImGui::SameLine();
         if (ImGui::Button("Open Recordings Folder", ImVec2(190.0f, 36.0f))) {
-            ViceBoxMediaRecorder::OpenRecordingsFolder();
+            ViceBoxMediaRecorder::OpenRecordingsFolder(cfg);
         }
         ImGui::SameLine();
         if (ImGui::Button("Refresh Microphones", ImVec2(160.0f, 36.0f))) {
             recorder.RefreshMicrophones();
         }
+
+        ImGui::Spacing();
+        ImGui::BeginDisabled(st.recording);
+        if (ImGui::Button("Choose recordings folder...")) {
+            if (ViceBoxMediaRecorder::ChooseRecordingsFolder(cfg)) changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Use default folder")) { cfg.recOutputFolder.clear(); changed = true; }
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("Save location: %s", ViceBoxMediaRecorder::GetRecordingsDirDisplay(cfg).c_str());
+        if (st.recording) ImGui::TextDisabled("Stop recording before changing the folder.");
 
         // Live status bar
         ImGui::Spacing();
@@ -1493,10 +1504,12 @@ private:
             ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f),
                                "Last Saved (%.1f MB): %s", st.fileSizeMb, st.lastSavedPath.c_str());
         } else {
-            ImGui::TextDisabled("Recordings are saved as H.264 + AAC MP4 in Documents\\Aetherix Recordings\\");
+            ImGui::TextDisabled("Recordings are saved as MP4 in the selected folder.");
         }
         if (!st.lastError.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "Error: %s", st.lastError.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.45f, 1.0f));
+            ImGui::TextWrapped("Error: %s", st.lastError.c_str());
+            ImGui::PopStyleColor();
         }
         ImGui::PopFont();
 

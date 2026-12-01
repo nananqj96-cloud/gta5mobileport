@@ -25,6 +25,7 @@
 #include <audioclient.h>
 #include <propsys.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -106,19 +107,42 @@ public:
         }
     }
 
-    static std::wstring GetRecordingsDirW() {
+    static std::wstring GetRecordingsDirW(const RealGta6OverlayConfig& cfg) {
+        if (!cfg.recOutputFolder.empty()) return Utf8ToWide(cfg.recOutputFolder);
         wchar_t docs[MAX_PATH]{};
-        if (!SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, docs))) {
-            GetTempPathW(MAX_PATH, docs);
-        }
+        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, docs))) return L"";
         std::wstring dir = std::wstring(docs) + L"\\Aetherix Recordings";
-        CreateDirectoryW(dir.c_str(), nullptr);
+        CreateDirectoryW(dir.c_str(), nullptr); // checked by the caller
         return dir;
     }
 
-    static void OpenRecordingsFolder() {
-        std::wstring dir = GetRecordingsDirW();
-        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    static std::string GetRecordingsDirDisplay(const RealGta6OverlayConfig& cfg) {
+        return WideToUtf8(GetRecordingsDirW(cfg));
+    }
+
+    static bool ChooseRecordingsFolder(RealGta6OverlayConfig& cfg) {
+        IFileOpenDialog* dialog = nullptr;
+        HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+        if (FAILED(hr) || !dialog) return false;
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dialog->SetTitle(L"Choose recordings folder");
+        hr = dialog->Show(GetActiveWindow());
+        IShellItem* item = nullptr;
+        LPWSTR path = nullptr;
+        bool selected = SUCCEEDED(hr) && SUCCEEDED(dialog->GetResult(&item)) && item &&
+                        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path;
+        if (selected) cfg.recOutputFolder = WideToUtf8(path);
+        if (path) CoTaskMemFree(path);
+        if (item) item->Release();
+        dialog->Release();
+        return selected;
+    }
+
+    static void OpenRecordingsFolder(const RealGta6OverlayConfig& cfg) {
+        std::wstring dir = GetRecordingsDirW(cfg);
+        if (!dir.empty()) ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     void RefreshMicrophones() {
@@ -210,13 +234,37 @@ public:
         frameDurationHns_ = MFllMulDiv(1, 10000000LL, recFps_, 0);
         cfgSnapshot_ = cfg;
 
-        // Build timestamped filename in Documents\Aetherix Recordings
+        // Use the configured folder; never silently redirect the user's recordings.
+        const std::wstring dir = GetRecordingsDirW(cfg);
+        const DWORD attrs = dir.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(dir.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            SetError("Recording folder is unavailable. Choose an existing folder in Recorder settings.");
+            return false;
+        }
+        ULARGE_INTEGER available{};
+        if (GetDiskFreeSpaceExW(dir.c_str(), &available, nullptr, nullptr) && available.QuadPart < 16ULL * 1024 * 1024) {
+            SetError("Not enough disk space in the recordings folder (0x80070070). Free space or choose another drive.");
+            return false;
+        }
         SYSTEMTIME st{};
         GetLocalTime(&st);
-        wchar_t fname[128]{};
-        std::swprintf(fname, 128, L"\\Aetherix_GTA6_%04u%02u%02u_%02u%02u%02u.mp4",
-                      st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        outPathW_ = GetRecordingsDirW() + fname;
+        bool reserved = false;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            wchar_t fname[160]{};
+            std::swprintf(fname, 160, L"\\Aetherix_GTA6_%04u%02u%02u_%02u%02u%02u_%03u_%02d.mp4",
+                          st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, attempt);
+            outPathW_ = dir + fname;
+            HANDLE file = CreateFileW(outPathW_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); reserved = true; break; }
+            DWORD err = GetLastError();
+            if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) {
+                SetError(err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL
+                    ? "Not enough disk space in the recordings folder (0x80070070). Free space or choose another drive."
+                    : "Cannot create a recording in the selected folder. Check permissions or choose another folder (Windows error " + std::to_string(err) + ").");
+                return false;
+            }
+        }
+        if (!reserved) { SetError("Could not create a unique recording filename. Try again."); return false; }
 
         // Ensure D3D11 device multithread protection is active
         ID3D11DeviceContext* immCtx = nullptr;
@@ -235,6 +283,7 @@ public:
         encoderLabel_.clear();
 
         lastInitDetail_.clear();
+        lastInitHr_ = S_OK;
         // Try Path A first: Zero-Copy GPU D3D11 NV12 + Hardware H.264 (NVENC / AMF / QSV)!
         bool started = false;
         if (HasHardwareH264EncoderOnAdapter(device_) && InitGpuNv12Pipeline(device_)) {
@@ -286,8 +335,10 @@ public:
                     } else {
                         ReleaseAllRecordingResources();
                         DeleteFileW(outPathW_.c_str());
-                        SetError("Recorder initialization failed: " + (lastInitDetail_.empty() ? std::string("video staging or encoder unavailable") : lastInitDetail_) +
-                                 ". Check Windows Media Feature Pack and write access to Documents/Aetherix Recordings.");
+                        if (lastInitHr_ == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || lastInitHr_ == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))
+                            SetError("Not enough disk space in the recordings folder (0x80070070). Free space or choose another drive.");
+                        else SetError("Recorder initialization failed: " + (lastInitDetail_.empty() ? std::string("video staging or encoder unavailable") : lastInitDetail_) +
+                                 ". Check Media Feature Pack and the selected folder's write permissions.");
                         return false;
                     }
                 }
@@ -339,10 +390,11 @@ public:
         if (videoThread_.joinable()) videoThread_.join();
         if (audioThread_.joinable()) audioThread_.join();
 
+        HRESULT finalHr = S_OK;
         {
             std::lock_guard<std::mutex> lk(writerMu_);
             if (sinkWriter_) {
-                sinkWriter_->Finalize();
+                finalHr = sinkWriter_->Finalize();
                 sinkWriter_->Release();
                 sinkWriter_ = nullptr;
             }
@@ -367,7 +419,12 @@ public:
 
         std::lock_guard<std::mutex> lk(statusMu_);
         status_.recording = false;
-        status_.lastSavedPath = WideToUtf8(outPathW_);
+        if (FAILED(finalHr)) {
+            status_.lastError = (finalHr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || finalHr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))
+                ? "Disk full while finalizing the recording. The MP4 may be incomplete."
+                : "Could not finalize the MP4; the recording may be incomplete.";
+        }
+        status_.lastSavedPath = status_.lastError.empty() ? WideToUtf8(outPathW_) : std::string();
         status_.fileSizeMb = finalMb;
         gamePeak_.store(0.0f, std::memory_order_relaxed);
         micPeak_.store(0.0f, std::memory_order_relaxed);
@@ -576,16 +633,20 @@ private:
     static std::string WideToUtf8(const std::wstring& w) {
         if (w.empty()) return "";
         int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
-        std::string out(len > 0 ? len - 1 : 0, '\0');
-        if (len > 1) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
+        if (len <= 1) return {};
+        std::string out(static_cast<size_t>(len), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
+        out.pop_back();
         return out;
     }
 
     static std::wstring Utf8ToWide(const std::string& s) {
         if (s.empty()) return L"";
         int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-        std::wstring out(len > 0 ? len - 1 : 0, L'\0');
-        if (len > 1) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), len);
+        if (len <= 1) return {};
+        std::wstring out(static_cast<size_t>(len), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), len);
+        out.pop_back();
         return out;
     }
 
@@ -1158,6 +1219,7 @@ private:
         char code[24]{};
         std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(hr));
         lastInitDetail_ = std::string(stage) + " (" + code + ")";
+        lastInitHr_ = hr;
     }
 
     void ReleaseSinkWriterOnly() {
@@ -1358,6 +1420,11 @@ private:
                 framesEncoded_.fetch_add(1, std::memory_order_relaxed);
             } else {
                 framesDropped_.fetch_add(1, std::memory_order_relaxed);
+                if (hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || hr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL)) {
+                    SetError("Disk full while recording. Stop recording and free space or choose another drive; the MP4 may be incomplete.");
+                    stopThreads_.store(true, std::memory_order_release);
+                    frameCv_.notify_all();
+                }
             }
 
             PollStatsIfDue();
@@ -1677,6 +1744,7 @@ private:
     std::condition_variable recycleCv_;
 
     std::mutex writerMu_;
+    HRESULT lastInitHr_ = S_OK;
     std::string lastInitDetail_;
     IMFSinkWriter* sinkWriter_ = nullptr;
     DWORD videoStreamIdx_ = 0;

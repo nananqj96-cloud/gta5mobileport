@@ -261,6 +261,7 @@ struct RealGta6OverlayConfig {
     // -------------------------------------------------------------------------
     bool        recGameAudio      = true;
     bool        recMicAudio       = true;
+    std::string recOutputFolder;       // Empty = Documents/Aetherix Recordings; UTF-8
     std::string recMicDeviceId;        // Empty = Auto-select DualSense Wireless Controller Mic
     float       recMicGain        = 1.35f; // 0.0 .. 2.5
     float       recGameVolume     = 1.00f; // 0.0 .. 1.5
@@ -558,6 +559,7 @@ struct RealGta6OverlayConfig {
         }
         f << "rec_game_audio=" << (recGameAudio ? 1 : 0) << "\n";
         f << "rec_mic_audio=" << (recMicAudio ? 1 : 0) << "\n";
+        f << "rec_output_folder=" << recOutputFolder << "\n";
         f << "rec_mic_id=" << recMicDeviceId << "\n";
         f << "rec_mic_gain=" << recMicGain << "\n";
         f << "rec_game_vol=" << recGameVolume << "\n";
@@ -652,6 +654,7 @@ struct RealGta6OverlayConfig {
             else if (k == "kbm_invert_y") mouseInvertY = toBool();
             else if (k == "rec_game_audio") recGameAudio = toBool();
             else if (k == "rec_mic_audio") recMicAudio = toBool();
+            else if (k == "rec_output_folder") recOutputFolder = v;
             else if (k == "rec_mic_id") recMicDeviceId = v;
             else if (k == "rec_mic_gain") recMicGain = std::clamp(toFlt(1.35f), 0.0f, 2.5f);
             else if (k == "rec_game_vol") recGameVolume = std::clamp(toFlt(1.0f), 0.0f, 1.5f);
