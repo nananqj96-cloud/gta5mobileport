@@ -234,6 +234,7 @@ public:
         useCpuNv12_ = false;
         encoderLabel_.clear();
 
+        lastInitDetail_.clear();
         // Try Path A first: Zero-Copy GPU D3D11 NV12 + Hardware H.264 (NVENC / AMF / QSV)!
         bool started = false;
         if (HasHardwareH264EncoderOnAdapter(device_) && InitGpuNv12Pipeline(device_)) {
@@ -263,10 +264,32 @@ public:
                     encoderLabel_ = "Pooled Async RGB32 H.264";
                     started = true;
                 } else {
-                    ReleaseAllRecordingResources();
+                    ReleaseSinkWriterOnly();
                     DeleteFileW(outPathW_.c_str());
-                    SetError("Media Foundation H.264 encoder failed to initialize.");
-                    return false;
+                    ReleaseCpuStagingAndPool();
+                    // Some machines reject the hardware transform or AAC setup. Retry
+                    // with Windows' software H.264 encoder and video only.
+                    RealGta6OverlayConfig videoOnly = cfg;
+                    videoOnly.recGameAudio = false;
+                    videoOnly.recMicAudio = false;
+                    bool poolReady = InitCpuStagingAndPool(device_, true);
+                    bool softwareStarted = poolReady && CreateAndStartSinkWriter(false, true, cfg, false);
+                    if (!softwareStarted && poolReady) {
+                        ReleaseSinkWriterOnly();
+                        DeleteFileW(outPathW_.c_str());
+                        softwareStarted = CreateAndStartSinkWriter(false, true, videoOnly, false);
+                    }
+                    if (softwareStarted) {
+                        useCpuNv12_ = true;
+                        encoderLabel_ = hasAudioStream_ ? "Software H.264 + AAC" : "Software H.264 (video only)";
+                        started = true;
+                    } else {
+                        ReleaseAllRecordingResources();
+                        DeleteFileW(outPathW_.c_str());
+                        SetError("Recorder initialization failed: " + (lastInitDetail_.empty() ? std::string("video staging or encoder unavailable") : lastInitDetail_) +
+                                 ". Check Windows Media Feature Pack and write access to Documents/Aetherix Recordings.");
+                        return false;
+                    }
                 }
             }
         }
@@ -1002,13 +1025,13 @@ private:
         return ok;
     }
 
-    bool CreateAndStartSinkWriter(bool useDxgiManager, bool nv12Input, const RealGta6OverlayConfig& cfg) {
+    bool CreateAndStartSinkWriter(bool useDxgiManager, bool nv12Input, const RealGta6OverlayConfig& cfg, bool enableHardware = true) {
         ReleaseSinkWriterOnly();
 
         IMFAttributes* attrs = nullptr;
         MFCreateAttributes(&attrs, 4);
         if (attrs) {
-            attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+            attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, enableHardware ? TRUE : FALSE);
             // Safe with DISABLE_THROTTLING=TRUE because our 8-slot tracked pool + GetStatistics()
             // bounds MF's internal queue to <= 6 frames, while preventing ThrottleStream A/V deadlocks!
             attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
@@ -1020,11 +1043,12 @@ private:
 
         HRESULT hr = MFCreateSinkWriterFromURL(outPathW_.c_str(), nullptr, attrs, &sinkWriter_);
         if (attrs) attrs->Release();
-        if (FAILED(hr) || !sinkWriter_) return false;
+        if (FAILED(hr) || !sinkWriter_) { RecordInitError("Create MP4 sink", hr); return false; }
 
         // 1. Video Output Stream: H.264 High/Main @ BT.709 Progressive
         IMFMediaType* vidOut = nullptr;
-        MFCreateMediaType(&vidOut);
+        hr = MFCreateMediaType(&vidOut);
+        if (FAILED(hr) || !vidOut) { RecordInitError("Create output type", hr); return false; }
         vidOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         vidOut->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
         vidOut->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
@@ -1039,11 +1063,12 @@ private:
         MFSetAttributeRatio(vidOut, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         hr = sinkWriter_->AddStream(vidOut, &videoStreamIdx_);
         vidOut->Release();
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) { RecordInitError("Add H.264 stream", hr); return false; }
 
         // 2. Video Input Stream: NV12 (native to NVENC/AMF/QSV & zero CColorConvertDMO!) or RGB32 fallback
         IMFMediaType* vidIn = nullptr;
-        MFCreateMediaType(&vidIn);
+        hr = MFCreateMediaType(&vidIn);
+        if (FAILED(hr) || !vidIn) { RecordInitError("Create input type", hr); return false; }
         vidIn->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         vidIn->SetGUID(MF_MT_SUBTYPE, nv12Input ? MFVideoFormat_NV12 : MFVideoFormat_RGB32);
         vidIn->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
@@ -1062,7 +1087,7 @@ private:
         MFSetAttributeRatio(vidIn, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         hr = sinkWriter_->SetInputMediaType(videoStreamIdx_, vidIn, nullptr);
         vidIn->Release();
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) { RecordInitError("Set video input", hr); return false; }
 
         // 3. Tune Hardware/Software H.264 encoder for flat, high-speed constant-rate real-time encoding
         ICodecAPI* codec = nullptr;
@@ -1124,7 +1149,15 @@ private:
             audOut->Release();
         }
 
-        return SUCCEEDED(sinkWriter_->BeginWriting());
+        hr = sinkWriter_->BeginWriting();
+        if (FAILED(hr)) RecordInitError("Begin MP4 encoding", hr);
+        return SUCCEEDED(hr);
+    }
+
+    void RecordInitError(const char* stage, HRESULT hr) {
+        char code[24]{};
+        std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(hr));
+        lastInitDetail_ = std::string(stage) + " (" + code + ")";
     }
 
     void ReleaseSinkWriterOnly() {
@@ -1644,6 +1677,7 @@ private:
     std::condition_variable recycleCv_;
 
     std::mutex writerMu_;
+    std::string lastInitDetail_;
     IMFSinkWriter* sinkWriter_ = nullptr;
     DWORD videoStreamIdx_ = 0;
     DWORD audioStreamIdx_ = 0;

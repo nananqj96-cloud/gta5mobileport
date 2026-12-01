@@ -247,10 +247,10 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         SetCursor(nullptr);
         return TRUE;
     }
-    if (msg == WM_KILLFOCUS || msg == WM_ACTIVATEAPP) {
-        if (msg == WM_KILLFOCUS || wParam == FALSE) {
-            if (mouseLocked) g_KbmEngine->SetMouseLocked(false);
-        }
+    if (msg == WM_ACTIVATEAPP && wParam == FALSE && mouseLocked) {
+        HWND fg = GetForegroundWindow();
+        HWND chiaki = g_ExeHost ? g_ExeHost->GetTargetHwnd() : nullptr;
+        if (!chiaki || (fg != chiaki && !IsChild(chiaki, fg))) g_KbmEngine->SetMouseLocked(false);
     }
     if ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) &&
         g_IsRealGta6Live && g_KbmEngine && g_OverlayCfg && g_OverlayUi) {
@@ -432,6 +432,8 @@ struct AppState {
     bool strictEmbeddedLaunch = false;
     bool customExeSession = false;
     bool autoCrossPending = false;
+    bool quickConnectLoading = false;
+    ULONGLONG quickConnectRevealAt = 0;
     HWND autoCrossHwnd = nullptr;
     ULONGLONG autoCrossReleaseAt = 0;
     float launchProgress = 0.0f;
@@ -4086,7 +4088,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         std::string err;
         if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
             app.autoCrossPending = true;
-            viewportHost.PostGameMessage(L"Connecting with saved settings. Cross will be sent after the stream handshake.");
+            app.quickConnectLoading = true;
+            app.quickConnectRevealAt = 0;
+            viewportHost.PostGameMessage(L"aetherix:connecting");
             app.PushLog("[PS5] Simulator controller settings requested saved PS5 connection; Cross queued.");
         } else {
             viewportHost.PostGameMessage(std::wstring(err.begin(), err.end()));
@@ -4098,7 +4102,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     exeHost.SetCallbacks(
         [&](const std::string& exeName) {
             if (realGta6.IsSessionActive()) {
-                viewportHost.Hide();
+                if (!app.quickConnectLoading) viewportHost.Hide();
                 HWND tHwnd = exeHost.GetTargetHwnd();
                 capturedChiakiHwnd = tHwnd;
                 kbmEngine.SetTargetChiakiHwnd(tHwnd);
@@ -4345,6 +4349,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             }
             if (!realGta6.IsSessionActive()) app.autoCrossPending = false;
 
+            if (app.quickConnectLoading) {
+                if (realGta6.IsStreaming() && exeHost.IsEmbedded() && !app.autoCrossPending && !app.quickConnectRevealAt)
+                    app.quickConnectRevealAt = GetTickCount64() + 3000;
+                if (app.quickConnectRevealAt && GetTickCount64() >= app.quickConnectRevealAt) {
+                    app.quickConnectLoading = false;
+                    app.quickConnectRevealAt = 0;
+                    viewportHost.Hide();
+                } else if (!realGta6.IsSessionActive()) {
+                    app.quickConnectLoading = false;
+                    app.quickConnectRevealAt = 0;
+                    const auto status = realGta6.GetStatus();
+                    std::string err = status.error.empty() ? "PS5 connection ended. Check the Real GTA 6 tab for details." : status.error;
+                    viewportHost.PostGameMessage(std::wstring(err.begin(), err.end()));
+                }
+            }
+
             // Keep global Real GTA 6 live flag & KBM engine synchronized
             g_IsRealGta6Live = exeHost.IsVisible() && realGta6.IsSessionActive();
             kbmEngine.SyncConfig(overlayCfg, g_IsRealGta6Live, overlayUi.IsOpen());
@@ -4370,7 +4390,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         // =========================================================================
         // GLOBAL IN-WINDOW HOTKEYS: [U] Control Center | [F8/Alt] Mouse Lock | [F9] Rec | [F10] In-Window Dev HUD | [F11] Fullscreen
         // =========================================================================
-        const bool winFocused = (GetForegroundWindow() == g_hWnd);
+        HWND fgWindow = GetForegroundWindow();
+        HWND chiakiWindow = exeHost.GetTargetHwnd();
+        const bool winFocused = (fgWindow == g_hWnd || (chiakiWindow && (fgWindow == chiakiWindow || IsChild(chiakiWindow, fgWindow))));
+        // Direct-window mode sends clicks to Chiaki, not WndProc. Capture a fresh
+        // click inside the game viewport without forcing cross-process focus.
+        static bool prevGameClick = false;
+        bool gameClick = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        if (gameClick && !prevGameClick && winFocused && g_IsRealGta6Live && overlayCfg.kbmEnabled &&
+            overlayCfg.kbmAutoCaptureMouse && !overlayUi.IsOpen() && !app.quickConnectLoading && !kbmEngine.IsMouseLocked()) {
+            POINT pt{}; GetCursorPos(&pt);
+            RECT vr = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+            if (PtInRect(&vr, pt)) kbmEngine.SetMouseLocked(true, &vr);
+        }
+        prevGameClick = gameClick;
         const bool inRealGta6Context = g_IsRealGta6Live || (app.screen == AppScreen::Dashboard);
 
         bool f11Down = ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);

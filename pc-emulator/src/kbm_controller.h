@@ -317,10 +317,12 @@ public:
     }
 
     void SyncConfig(const RealGta6OverlayConfig& cfg, bool sessionLive, bool uOverlayOpen) {
-        std::lock_guard<std::mutex> lk(cfgMu_);
-        cfg_ = cfg;
-        sessionLive_ = sessionLive;
-        uOverlayOpen_ = uOverlayOpen;
+        {
+            std::lock_guard<std::mutex> lk(cfgMu_);
+            cfg_ = cfg;
+            sessionLive_ = sessionLive;
+            uOverlayOpen_ = uOverlayOpen;
+        } // Never join the worker while holding the mutex it reads.
 
         bool shouldRun = (sessionLive && cfg.kbmEnabled);
         if (shouldRun && !running_.load()) {
@@ -654,7 +656,7 @@ private:
             // Check whether input should actively drive the game right now
             HWND fg = GetForegroundWindow();
             HWND ch = targetChiakiHwnd_.load();
-            bool appFocused = (fg == hostHwnd_ || (ch && fg == ch));
+            bool appFocused = (fg == hostHwnd_ || (hostHwnd_ && IsChild(hostHwnd_, fg)) || (ch && (fg == ch || IsChild(ch, fg))));
             bool activeInput = appFocused && !uOpen;
 
             std::array<bool, kPadActionCount> pressed{};
