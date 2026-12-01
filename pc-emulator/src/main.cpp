@@ -4070,6 +4070,29 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             app.PushLog(msg);
         });
 
+    // Only the bundled simulator document may request this action, never remote pages/iframes.
+    viewportHost.SetGameMessageHandler([&](const std::wstring& source, const std::wstring& message) {
+        const std::string trusted = httpServer.BaseUrl() + "/vbx/supermarket_menu_v2.html";
+        const std::wstring trustedWide(trusted.begin(), trusted.end());
+        if (source != trustedWide || message != L"aetherix:connect-ps5") return;
+        if (realGta6.IsConnecting() || realGta6.IsSessionActive() || exeHost.IsActive()) {
+            viewportHost.PostGameMessage(L"A session is already active. Close it first."); return;
+        }
+        if (!realGta6.GetCredsCopy().IsComplete()) {
+            viewportHost.PostGameMessage(L"Pair your PS5 in the Real GTA 6 tab first."); return;
+        }
+        ExpandWindowForViewport(g_hWnd);
+        RECT vpRect = exeHost.GetViewportScreenRect(ActiveViewportTopOffset());
+        std::string err;
+        if (realGta6.StartDirectConnect(app.BuildRealGta6Settings(), vpRect, err)) {
+            app.autoCrossPending = true;
+            viewportHost.PostGameMessage(L"Connecting with saved settings. Cross will be sent after the stream handshake.");
+            app.PushLog("[PS5] Simulator controller settings requested saved PS5 connection; Cross queued.");
+        } else {
+            viewportHost.PostGameMessage(std::wstring(err.begin(), err.end()));
+        }
+    });
+
     HWND capturedChiakiHwnd = nullptr;
 
     exeHost.SetCallbacks(

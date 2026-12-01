@@ -41,6 +41,15 @@ public:
         onLog_ = std::move(onLog);
     }
 
+    void SetGameMessageHandler(std::function<void(const std::wstring&, const std::wstring&)> handler) { onGameMessage_ = std::move(handler); }
+    void PostGameMessage(const std::wstring& message) {
+#ifdef VICEBOX_HAS_WEBVIEW2
+        if (webview_) webview_->PostWebMessageAsString(message.c_str());
+#else
+        (void)message;
+#endif
+    }
+
     bool Init(HWND parentHwnd, const std::wstring& userDataDir, bool highPerfGpu) {
         parentHwnd_ = parentHwnd;
         userDataDir_ = userDataDir;
@@ -303,6 +312,12 @@ private:
         }
     };
 
+    struct WebMessageHandler final : ComCallback<ICoreWebView2WebMessageReceivedEventHandler,
+        std::function<HRESULT(ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs*)>> {
+        using ComCallback::ComCallback;
+        HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) override { return fn_(sender, args); }
+    };
+
     void StartWebView2Init() {
         initializing_ = true;
         std::wstring args = L"--autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI";
@@ -350,6 +365,18 @@ private:
                     settings->put_AreDefaultScriptDialogsEnabled(TRUE);
                     settings->Release();
                 }
+
+                EventRegistrationToken tokMessage{};
+                auto* messageCb = new WebMessageHandler([this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                    LPWSTR source = nullptr, message = nullptr;
+                    if (args && SUCCEEDED(args->get_Source(&source)) && SUCCEEDED(args->TryGetWebMessageAsString(&message)) && source && message && onGameMessage_)
+                        onGameMessage_(source, message);
+                    if (source) CoTaskMemFree(source);
+                    if (message) CoTaskMemFree(message);
+                    return S_OK;
+                });
+                webview_->add_WebMessageReceived(messageCb, &tokMessage);
+                messageCb->Release();
 
                 // NEVER allow any link / window.open() to spawn a separate browser window!
                 // Always redirect right inside the embedded ViceBox X viewport!
@@ -472,6 +499,7 @@ private:
     std::string currentUrl_;
     std::wstring pendingUrl_;
 
+    std::function<void(const std::wstring&, const std::wstring&)> onGameMessage_;
     std::function<void(bool)> onHtmlFullscreen_;
     std::function<void(const std::string&)> onFallbackExternal_;
     std::function<void(const std::string&)> onLog_;
