@@ -504,7 +504,8 @@
     { id: 'cyberpunk', name: 'Cyberpunk 2077: Phantom Liberty', shortName: 'cyberpunk 2077', tag: 'Xbox Series X|S', thumb: '/vbx/img/cyberpunk_thumb.jpg', hero: '/vbx/img/cyberpunk_hero.jpg', desc: 'High-stakes espionage and cybernetic action in Night City.' },
     { id: 'eldenring', name: 'ELDEN RING', shortName: 'elden ring', tag: 'Xbox Series X|S', thumb: '/vbx/img/eldenring_thumb.jpg', hero: '/vbx/img/eldenring_hero.jpg', desc: 'Journey through the Lands Between to claim the Elden Ring.' },
     { id: 'spiderman2', name: "Marvel's Spider-Man 2", shortName: 'spider-man 2', tag: 'Cross-Mounted Title', thumb: '/vbx/img/spiderman2_thumb.jpg', hero: '/vbx/img/spiderman2_hero.jpg', desc: 'Peter Parker & Miles Morales swing across Marvel\'s New York.' },
-    { id: 'gow', name: 'God of War Ragnarök', shortName: 'god of war ragnarok', tag: 'Cross-Mounted Title', thumb: '/vbx/img/gow_thumb.jpg', hero: '/vbx/img/gow_hero.jpg', desc: 'Kratos and Atreus journey across the Nine Realms.' }
+    { id: 'gow', name: 'God of War Ragnarök', shortName: 'god of war ragnarok', tag: 'Cross-Mounted Title', thumb: '/vbx/img/gow_thumb.jpg', hero: '/vbx/img/gow_hero.jpg', desc: 'Kratos and Atreus journey across the Nine Realms.' },
+    { id: 'supermarket', name: 'Supermarket Simulator on Fire', shortName: 'supermarket', platform: 'OPEN SOURCE · 3D', tag: 'OPEN SOURCE · 3D', thumb: '/vbx/market.svg', hero: '/vbx/market.svg', logo: '/vbx/market.svg', desc: 'Run a small shop and put out fires in this adapted open-source 3D demo.', trophy: { progress: '0%', earned: '0/0', gold: 0, silver: 0, bronze: 0 } }
   ];
 
   const TABS = ['bing', 'home', 'social', 'games', 'apps', 'music', 'video', 'settings'];
@@ -650,6 +651,7 @@
   }
 
   function isGameMounted(gameId) {
+    if (gameId === 'supermarket') return true;
     if (state.emulatedGame === 'all') return gameId === 'gta5' || gameId === 'gta6';
     return gameId === state.emulatedGame;
   }
@@ -683,6 +685,7 @@
   // ==================== LAUNCH GAME (STRICT EMULATION LOCK + ALL MODE + FOXXY DEV .EXE) ====================
   async function launchGame(game) {
     if (!game) return;
+    if (game.id === 'supermarket') { window.location.href = '/vbx/supermarket_fire.html'; return; }
     if (!isGameMounted(game.id)) {
       xboxSfx('err');
       const msg = (game.id === 'gta6')

@@ -1147,7 +1147,8 @@
       logo: '',
       desc: 'Browse PlayStation 5 titles, expansions, and PlayStation Plus monthly catalog.',
       trophy: null
-    }
+    },
+    { id: 'supermarket', name: 'Supermarket Simulator on Fire', shortName: 'supermarket', platform: 'OPEN SOURCE · 3D', tag: 'OPEN SOURCE · 3D', thumb: '/vbx/market.svg', hero: '/vbx/market.svg', logo: '/vbx/market.svg', desc: 'Run a small shop and put out fires in this adapted open-source 3D demo.', trophy: { progress: '0%', earned: '0/0', gold: 0, silver: 0, bronze: 0 } }
   ];
 
   const MEDIA_APPS = [
@@ -1416,6 +1417,7 @@
   }
 
   function isGameMounted(gameId) {
+    if (gameId === 'supermarket') return true;
     if (appState.emulatedGame === 'all') return gameId === 'gta5' || gameId === 'gta6';
     return gameId === appState.emulatedGame;
   }
@@ -1543,6 +1545,7 @@
   async function launchSelectedItem() {
     const item = getActiveList()[appState.selectedIdx];
     if (!item) return;
+    if (appState.activeSection === 'games' && item.id === 'supermarket') { window.location.href = '/vbx/supermarket_fire.html'; return; }
 
     if (appState.activeSection === 'media') {
       playPs5Sfx('confirm');

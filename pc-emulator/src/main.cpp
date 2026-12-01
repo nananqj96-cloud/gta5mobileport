@@ -492,7 +492,7 @@ struct AppState {
 
     void SyncToShared(SharedEmulatorState& s, std::mutex& mu, const char* forceEmulatedGame = nullptr) const {
         std::lock_guard<std::mutex> lk(mu);
-        s.consoleTarget      = (config.consoleTarget == 2) ? "viceos" : ((config.consoleTarget == 1) ? "xbox" : "ps5");
+        s.consoleTarget      = (config.consoleTarget == 3) ? "devos" : (config.consoleTarget == 2) ? "viceos" : ((config.consoleTarget == 1) ? "xbox" : "ps5");
         if (forceEmulatedGame) s.emulatedGame = forceEmulatedGame;
         if (!signedInUser.empty()) s.profileName = signedInUser;
         s.psPlusTier         = config.psPlusTier;
@@ -521,7 +521,7 @@ struct AppState {
             if (s.configDirtyFromWeb) {
                 s.configDirtyFromWeb = false;
                 dirty = true;
-                config.consoleTarget      = (s.consoleTarget == "viceos") ? 2 : ((s.consoleTarget == "xbox") ? 1 : 0);
+                config.consoleTarget      = (s.consoleTarget == "devos") ? 3 : (s.consoleTarget == "viceos") ? 2 : ((s.consoleTarget == "xbox") ? 1 : 0);
                 config.psPlusTier         = s.psPlusTier;
                 config.showDebugHud       = s.showDebugHud;
                 config.enableCheatMenu    = s.enableCheatMenu;
@@ -603,18 +603,21 @@ static const ImVec4 kDevGold   = ImVec4(1.00f, 0.80f, 0.30f, 1.0f); // Solar Sta
 static const ImVec4 kDevGoldDk = ImVec4(0.70f, 0.46f, 0.12f, 1.0f);
 
 static ImVec4 GetConsoleAccent(int target) {
+    if (target == 3) return kDevGold;
     if (target == 2) return Palette::NebulaViolet; // ViceOS Neo Cosmic Violet
     if (target == 1) return Palette::Emerald;      // Xbox Aurora Emerald
     return Palette::CosmicBlue;                    // PS5 Sirius Cosmic Blue
 }
 
 static const char* GetConsoleRoute(int target) {
+    if (target == 3) return "/devos/";
     if (target == 2) return "/viceos/";
     if (target == 1) return "/xbox/";
     return "/ps5/";
 }
 
 static const char* GetConsoleTag(int target) {
+    if (target == 3) return "DEV MODE";
     if (target == 2) return "VICEOS NEO";
     if (target == 1) return "XBOX";
     return "PS5";
@@ -769,8 +772,6 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
     drawNavItem(0, "##snav_ov",   "Overview",                   nullptr,  th.accentPrimary, 0);
     drawNavItem(1, "##snav_rg6",  pcPort ? "GTA VI PC" : "Real GTA 6", rg6Badge, rg6BadgeCol, 1);
     drawNavItem(2, "##snav_emu",  "Emulators",                  GetConsoleTag(app.config.consoleTarget), th.accentSecondary, 2);
-    drawNavItem(8, "##snav_market", "Supermarket", "GAME", th.accentSecondary, 1);
-    drawNavItem(7, "##snav_custom", "Dev Mode", "CUSTOM", kDevGold, 6);
 
     y += 10.0f;
     drawSectionTitle("PLATFORM");
@@ -1860,14 +1861,14 @@ static void TriggerConsoleLaunch(AppState& app, LocalHttpServer& server,
         app.launchAccent = Palette::VicePink;
     } else {
         app.SyncToShared(shared, sharedMu, emulatedGame);
-        int ct = std::max(0, std::min(2, app.config.consoleTarget));
+        int ct = std::max(0, std::min(3, app.config.consoleTarget));
         app.launchTargetUrl = server.BaseUrl() + GetConsoleRoute(ct);
-        app.launchBannerTitle = (ct == 2) ? "BOOTING VICEOS NEO CUSTOM EMULATOR"
+        app.launchBannerTitle = (ct == 3) ? "BOOTING DEV MODE" : (ct == 2) ? "BOOTING VICEOS NEO CUSTOM EMULATOR"
                               : (ct == 1 ? "BOOTING XBOX DASHX360 EMULATOR" : "BOOTING PLAYSTATION 5 EMULATOR");
         std::string mountName = (std::strcmp(emulatedGame, "all") == 0)
                               ? "ALL MODE (GTA V + GTA VI · Experimental)"
                               : (std::strcmp(emulatedGame, "gta6") == 0 ? "GTA VI (Foxxy Dev)" : "Grand Theft Auto V");
-        std::string shellPrefix = (ct == 2) ? "ViceOS Neo Custom OS · Mounting "
+        std::string shellPrefix = (ct == 3) ? "Dev Mode · Opening library · " : (ct == 2) ? "ViceOS Neo Custom OS · Mounting "
                                 : (ct == 1 ? "Xbox Series X Native · Mounting " : "Xbox-to-PS5 Port · Mounting ");
         app.launchSubtitle = shellPrefix + mountName;
         app.launchAccent = (std::strcmp(emulatedGame, "all") == 0) ? kDevGold : GetConsoleAccent(ct);
@@ -1897,12 +1898,12 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
     const float winW = areaX + areaW;
     const float winH = areaY + areaH;
     const float topY = areaY + 16.0f + (1.0f - alpha) * 10.0f;
-    const int ct = std::max(0, std::min(2, app.config.consoleTarget));
+    const int ct = std::max(0, std::min(3, app.config.consoleTarget));
     const ImVec4 activeConCol = GetConsoleAccent(ct);
 
     // Top Hero Row + 3-Way Console Target Switcher (PS5 | XBOX | VICEOS NEO)
     ImGui::PushFont(fonts.mono);
-    const char* activeBanner = (ct == 2)
+    const char* activeBanner = (ct == 3) ? "ACTIVE CONSOLE: DEV MODE  ·  CUSTOM GAMES + WORKSPACE" : (ct == 2)
         ? "ACTIVE CONSOLE: VICEOS NEO (CUSTOM OS)  ·  NEO-GLASS + QUICK DECK + DUAL-LAUNCH"
         : (ct == 1
             ? "ACTIVE CONSOLE: XBOX SERIES X / 360 (NATIVE)  ·  DASHX360 METRO + BLADES + JAILBREAK"
@@ -1934,11 +1935,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
             char cid[24];
             std::snprintf(cid, sizeof(cid), "##console_sel_%d", c);
             if (!app.launching && ImGui::InvisibleButton(cid, ImVec2(segW, swH - 6.0f))) {
-                if (c == 3) {
-                    app.activeTab = 7;
-                    app.tabSlideAlpha = 0.0f;
-                    sfx.Play(SfxId::TabSwitch, 0.85f);
-                } else if (app.config.consoleTarget != c) {
+                if (app.config.consoleTarget != c) {
                     app.config.consoleTarget = c;
                     SaveConfig(app.config);
                     app.SyncToShared(shared, sharedMu);
@@ -1993,21 +1990,21 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         ImVec2 bMax(cMax.x - 1.0f, cMin.y + bannerH);
         DrawGta5BannerArt(dl, bMin, bMax, time, app.card5Hover, alpha);
 
-        const char* pill5 = (ct == 2) ? "READY · VICEOS NEO" : (ct == 1 ? "READY · XBOX NATIVE" : "READY · PS5 PORT");
+        const char* pill5 = (ct == 3) ? "READY · DEV MODE" : (ct == 2) ? "READY · VICEOS NEO" : (ct == 1 ? "READY · XBOX NATIVE" : "READY · PS5 PORT");
         DrawStatusPill(dl, ImVec2(cMin.x + 18.0f, cMin.y + 14.0f), pill5, c5Accent, alpha, true);
         ImGui::PushFont(fonts.mono);
-        const char* tag5 = (ct == 2) ? "VICEOS CUSTOM UI" : (ct == 1 ? "DASHX360 UI" : "PS5_ONLINE UI");
+        const char* tag5 = (ct == 3) ? "DEV MODE OS" : (ct == 2) ? "VICEOS CUSTOM UI" : (ct == 1 ? "DASHX360 UI" : "PS5_ONLINE UI");
         ImVec2 t5s = ImGui::CalcTextSize(tag5);
         dl->AddText(ImVec2(cMax.x - t5s.x - 18.0f, cMin.y + 19.0f), ColAlpha(Palette::TextHi, 0.86f * alpha), tag5);
         ImGui::PopFont();
 
         float y = cMin.y + bannerH + 8.0f;
         ImGui::PushFont(fonts.title);
-        dl->AddText(ImVec2(cMin.x + 22.0f, y), ColAlpha(Palette::TextHi, alpha), "GTA V EMULATOR");
+        dl->AddText(ImVec2(cMin.x + 22.0f, y), ColAlpha(Palette::TextHi, alpha), ct == 3 ? "DEV MODE CONSOLE" : "GTA V EMULATOR");
         ImGui::PopFont();
         y += 28.0f;
 
-        const char* desc5 = (ct == 2)
+        const char* desc5 = (ct == 3) ? "Boot the Dev Mode dashboard and custom game library" : (ct == 2)
             ? "Boots ViceOS Neo Custom Console OS with GTA V"
             : (ct == 1 ? "Boots Xbox DashX360 (Metro & Blades) with GTA V"
                        : "Boots PlayStation 5 Home UI (Xbox->PS5 Port) with GTA V");
@@ -2080,7 +2077,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         ImGui::SetCursorPos(ImVec2(cMin.x + 22.0f, cMax.y - 62.0f));
         ImVec2 btnC{};
         ImGui::PushFont(fonts.bold);
-        const char* launchLbl = (ct == 2) ? "BOOT VICEOS NEO  (GTA V)"
+        const char* launchLbl = (ct == 3) ? "BOOT DEV MODE" : (ct == 2) ? "BOOT VICEOS NEO  (GTA V)"
                               : (ct == 1 ? "BOOT XBOX EMULATOR  (GTA V)" : "BOOT PS5 EMULATOR  (GTA V)");
         ImVec4 btnDark = (ct == 2) ? ImVec4(0.05f, 0.34f, 0.56f, 1.0f)
                        : (ct == 1 ? Palette::EmeraldDeep : ImVec4(0.03f, 0.26f, 0.62f, 1.0f));
@@ -2296,15 +2293,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
                     ColAlpha(Palette::TextMid, alpha), hwLine);
         ImGui::PopFont();
 
-        // Third-party web game: never fall back to an external browser.
-        const float fbW = 260.0f;
-        const float fbH = 28.0f;
-        ImGui::SetCursorPos(ImVec2(bMax.x - fbW - 12.0f, bMin.y + (statusBarH - fbH) * 0.5f));
-        if (ImGui::Button("Supermarket Simulator on Fire", ImVec2(fbW, fbH))) {
-            app.activeTab = 8;
-            app.tabSlideAlpha = 0.0f;
-            sfx.Play(SfxId::TabSwitch, 0.8f);
-        }
+
     }
 }
 
@@ -3029,7 +3018,7 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
         ly += 20.0f;
         ImGui::SetCursorPos(ImVec2(lx, ly));
         ImGui::SetNextItemWidth(w);
-        if (ImGui::Combo("##console_combo", &app.config.consoleTarget, kConsoleNames, 3)) {
+        if (ImGui::Combo("##console_combo", &app.config.consoleTarget, kConsoleNames, 4)) {
             changed = true;
             sfx.Play(SfxId::Click, 0.65f);
         }
@@ -3715,7 +3704,7 @@ static void RenderDeveloperTab(AppState& app, const FontSet& fonts, SoundEngine&
     y += 56.0f;
 
     // 5. Action Buttons: Direct fitanyexe Launch + Console UI Mount + ALL Mode
-    const int devCt = std::max(0, std::min(2, app.config.consoleTarget));
+    const int devCt = std::max(0, std::min(3, app.config.consoleTarget));
     const bool fitReady = app.config.devFitAnyExe && hasExe;
     const bool consoleGta6Ready = (app.config.devGta6Enabled || app.config.devFitAnyExe) && !app.config.devGta6ExePath.empty();
     float curBtnX = x;

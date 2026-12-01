@@ -431,6 +431,7 @@ private:
                 std::lock_guard<std::mutex> lk(*stateMu_);
                 if (shared_->consoleTarget == "xbox") loc = "/xbox/";
                 else if (shared_->consoleTarget == "viceos") loc = "/viceos/";
+                else if (shared_->consoleTarget == "devos") loc = "/devos/";
             }
             SendResponse(client, 302, "Found", "text/plain", nullptr, 0,
                          "Location: " + loc + "\r\n", true);
@@ -438,6 +439,10 @@ private:
         }
 
         // 2. Embedded Console Dashboards & GTA VI Updates Page
+        if (path == "/devos" || path == "/devos/") {
+            ServeEmbedded(client, "/vbx/devos.html", headOnly, true);
+            return;
+        }
         if (path == "/ps5" || path == "/ps5/") {
             ServeEmbedded(client, "/vbx/ps5.html", headOnly, true);
             return;
@@ -913,7 +918,7 @@ private:
     void HandleSwitchConsole(SOCKET client, const std::string& body) {
         std::string target;
         if (ExtractJsonString(body, "consoleTarget", target)) {
-            if (target == "xbox" || target == "ps5" || target == "viceos") {
+            if (target == "xbox" || target == "ps5" || target == "viceos" || target == "devos") {
                 std::lock_guard<std::mutex> lk(*stateMu_);
                 shared_->consoleTarget = target;
                 shared_->configDirtyFromWeb = true;
