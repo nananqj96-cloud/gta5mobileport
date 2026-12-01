@@ -383,7 +383,7 @@ enum class AppScreen { Login, Dashboard };
 
 struct AppState {
     AppScreen screen = AppScreen::Login;
-    int activeTab = 0; // 0=Overview, 1=Real GTA 6, 2=Emulators, 3=Updates, 4=Settings & Themes, 5=System Logs, 6=Developer (Foxxy only)
+    int activeTab = 0; // 0-5 workspace, 6 Foxxy suite, 7 Dev Mode, 8 Supermarket
     int updatesFilterIdx = 0;
     int logFilterIdx = 0;
     char logSearchBuf[64] = "";
@@ -663,14 +663,15 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
                 ColAlpha(th.borderHairline, alpha), 1.0f);
 
     // Gamepad L1 / R1 quick tab switching
-    const int numTabs = app.isFoxxyDev ? 7 : 6;
+    const int navTabs[] = {0, 1, 2, 8, 3, 4, 5, 7, 6};
+    const int navCount = app.isFoxxyDev ? 9 : 8;
     if (!app.launching) {
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) {
-            app.activeTab = (app.activeTab - 1 + numTabs) % numTabs;
-            app.tabSlideAlpha = 0.0f;
-            sfx.Play(SfxId::TabSwitch, 0.80f);
-        } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) {
-            app.activeTab = (app.activeTab + 1) % numTabs;
+        int direction = ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? -1 :
+                        (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0);
+        if (direction) {
+            int pos = 0;
+            for (int i = 0; i < navCount; ++i) if (navTabs[i] == app.activeTab) pos = i;
+            app.activeTab = navTabs[(pos + direction + navCount) % navCount];
             app.tabSlideAlpha = 0.0f;
             sfx.Play(SfxId::TabSwitch, 0.80f);
         }
@@ -768,6 +769,8 @@ static void RenderSaasSidebar(AppState& app, const FontSet& fonts, SoundEngine& 
     drawNavItem(0, "##snav_ov",   "Overview",                   nullptr,  th.accentPrimary, 0);
     drawNavItem(1, "##snav_rg6",  pcPort ? "GTA VI PC" : "Real GTA 6", rg6Badge, rg6BadgeCol, 1);
     drawNavItem(2, "##snav_emu",  "Emulators",                  GetConsoleTag(app.config.consoleTarget), th.accentSecondary, 2);
+    drawNavItem(8, "##snav_market", "Supermarket", "GAME", th.accentSecondary, 1);
+    drawNavItem(7, "##snav_custom", "Dev Mode", "CUSTOM", kDevGold, 6);
 
     y += 10.0f;
     drawSectionTitle("PLATFORM");
@@ -951,9 +954,9 @@ static void RenderHeaderBar(AppState& app, const FontSet& fonts, SoundEngine& sf
         ImGui::PopFont();
     } else {
         // SaaS Breadcrumb Header inside workspace
-        static const char* kCrumbSection[7] = { "Workspace", "Workspace", "Workspace", "Platform", "Platform", "Platform", "Developer" };
-        static const char* kCrumbPage[7]    = { "Overview", "Real GTA 6", "Emulators", "Updates", "Settings & Themes", "System Logs", "Developer Suite" };
-        int tIdx = std::clamp(app.activeTab, 0, 6);
+        static const char* kCrumbSection[9] = { "Workspace", "Workspace", "Workspace", "Platform", "Platform", "Platform", "Developer", "Workspace", "Workspace" };
+        static const char* kCrumbPage[9]    = { "Overview", "Real GTA 6", "Emulators", "Updates", "Settings & Themes", "System Logs", "Developer Suite", "Dev Mode", "Supermarket" };
+        int tIdx = std::clamp(app.activeTab, 0, 8);
         const char* pageName = (tIdx == 1 && pcPort) ? "GTA VI PC" : kCrumbPage[tIdx];
 
         float cx = barX + 24.0f;
@@ -1913,7 +1916,7 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
 
     // Right-aligned 3-Way Console Switcher Pills (PS5 | XBOX | VICEOS NEO)
     {
-        const float swW = std::min(436.0f, contentW * 0.56f);
+        const float swW = std::min(500.0f, contentW * 0.66f);
         const float swH = 34.0f;
         ImVec2 sw0(marginX + contentW - swW, topY + 17.0f);
         dl->AddRectFilled(sw0, ImVec2(sw0.x + swW, sw0.y + swH),
@@ -1921,17 +1924,21 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         dl->AddRect(sw0, ImVec2(sw0.x + swW, sw0.y + swH),
                     ColAlpha(ImVec4(0.64f, 0.74f, 1.0f, 0.18f), alpha), 11.0f);
 
-        const char* cLabels[3] = { "PS5  (Port)", "XBOX  (Dash360)", "VICEOS NEO" };
-        const ImVec4 cCols[3] = { kPs5Blue, Palette::Emerald, ImVec4(0.00f, 0.90f, 1.00f, 1.0f) };
-        const float segW = (swW - 8.0f) / 3.0f;
+        const char* cLabels[4] = { "PS5", "XBOX", "VICEOS", "DEV MODE" };
+        const ImVec4 cCols[4] = { kPs5Blue, Palette::Emerald, ImVec4(0.00f, 0.90f, 1.00f, 1.0f), kDevGold };
+        const float segW = (swW - 8.0f) / 4.0f;
         ImGui::PushFont(fonts.bold);
-        for (int c = 0; c < 3; ++c) {
+        for (int c = 0; c < 4; ++c) {
             ImVec2 bp(sw0.x + 4.0f + c * segW, sw0.y + 3.0f);
             ImGui::SetCursorPos(bp);
             char cid[24];
             std::snprintf(cid, sizeof(cid), "##console_sel_%d", c);
             if (!app.launching && ImGui::InvisibleButton(cid, ImVec2(segW, swH - 6.0f))) {
-                if (app.config.consoleTarget != c) {
+                if (c == 3) {
+                    app.activeTab = 7;
+                    app.tabSlideAlpha = 0.0f;
+                    sfx.Play(SfxId::TabSwitch, 0.85f);
+                } else if (app.config.consoleTarget != c) {
                     app.config.consoleTarget = c;
                     SaveConfig(app.config);
                     app.SyncToShared(shared, sharedMu);
@@ -2294,17 +2301,9 @@ static void RenderEmulatorsTab(AppState& app, const FontSet& fonts, SoundEngine&
         const float fbH = 28.0f;
         ImGui::SetCursorPos(ImVec2(bMax.x - fbW - 12.0f, bMin.y + (statusBarH - fbH) * 0.5f));
         if (ImGui::Button("Supermarket Simulator on Fire", ImVec2(fbW, fbH))) {
-            if (realGta6.IsSessionActive() || realGta6.IsConnecting() || exeHost.IsActive()) {
-                app.ShowToast("Close the current embedded session first.", kDevGold);
-            } else {
-                app.strictEmbeddedLaunch = true;
-                app.launchTargetUrl = server.BaseUrl() + "/vbx/supermarket_fire.html";
-                app.launchBannerTitle = "SUPERMARKET SIMULATOR";
-                app.launchSubtitle = "Preparing the original Aetherix arcade game...";
-                app.launchAccent = Palette::VicePink;
-                app.launchProgress = 0.0f; app.launchDispatched = false; app.launching = true;
-                sfx.Play(SfxId::Launch, 0.85f);
-            }
+            app.activeTab = 8;
+            app.tabSlideAlpha = 0.0f;
+            sfx.Play(SfxId::TabSwitch, 0.8f);
         }
     }
 }
@@ -3100,9 +3099,44 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
     ImGui::SetCursorPos(ImVec2(0.0f, cardsTopLocal + cardH + 14.0f));
     ImGui::Dummy(ImVec2(availW, 4.0f));
 
-    // A small persistent library, available to every user (not the Foxxy-only studio).
-    ImGui::SetCursorPos(ImVec2(0.0f, cardsTopLocal + cardH + 28.0f));
+
+    if (changed) {
+        SaveConfig(app.config);
+        app.SyncToShared(shared, sharedMu);
+    }
+
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+}
+
+// ==================== PUBLIC DEV MODE: CUSTOM GAME LIBRARY ====================
+static void RenderCustomDevTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
+                               EmbeddedViewportHost& viewportHost, EmbeddedExeHost& exeHost,
+                               RealGta6Controller& realGta6, DevTargetController& devCtrl,
+                               SharedEmulatorState& shared, std::mutex& sharedMu,
+                               float areaX, float areaY, float areaW, float areaH, float alpha) {
+    const float margin = 28.0f;
+    const float availW = std::max(480.0f, areaW - margin * 2.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::SetCursorPos(ImVec2(areaX + margin, areaY + 18.0f));
+    ImGui::BeginChild("##custom_dev_scroll", ImVec2(availW, std::max(300.0f, areaH - 36.0f)), false);
+    bool changed = false;
+    ImGui::TextUnformatted("EMULATOR MODE");
+    const char* modeLabels[] = { "PS5", "XBOX", "VICEOS", "DEV MODE" };
+    for (int i = 0; i < 4; ++i) {
+        if (i) ImGui::SameLine();
+        if (i == 3) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.52f, 0.32f, 0.08f, 1.0f));
+        if (ImGui::Button(modeLabels[i], ImVec2(100.0f, 34.0f)) && i < 3) {
+            app.config.consoleTarget = i;
+            SaveConfig(app.config);
+            app.SyncToShared(shared, sharedMu);
+            app.activeTab = 2;
+            app.tabSlideAlpha = 0.0f;
+        }
+        if (i == 3) ImGui::PopStyleColor();
+    }
     ImGui::Separator();
+    // Accessible to every user, independently of the Foxxy-only developer suite.
     ImGui::Spacing();
     ImGui::PushFont(fonts.subtitle);
     ImGui::TextUnformatted("Dev Mode  /  Custom Game Library");
@@ -3236,13 +3270,46 @@ static void RenderConfigTab(AppState& app, const FontSet& fonts, SoundEngine& sf
         }
     }
 
-    if (changed) {
-        SaveConfig(app.config);
-        app.SyncToShared(shared, sharedMu);
-    }
-
+    if (changed) SaveConfig(app.config);
     ImGui::EndChild();
     ImGui::PopStyleVar();
+}
+
+static void RenderSupermarketTab(AppState& app, const FontSet& fonts, SoundEngine& sfx,
+                                 LocalHttpServer& server, EmbeddedExeHost& exeHost,
+                                 RealGta6Controller& realGta6,
+                                 float areaX, float areaY, float areaW, float alpha) {
+    const SaasTheme& th = GetActiveTheme();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float x = areaX + 28.0f, y = areaY + 28.0f;
+    const float width = std::max(500.0f, areaW - 56.0f);
+    DrawGlassCard(dl, ImVec2(x, y), ImVec2(x + width, y + 240.0f), 16.0f, Palette::VicePink, 0.3f, alpha, false);
+    ImGui::PushFont(fonts.title);
+    dl->AddText(ImVec2(x + 22.0f, y + 22.0f), ColAlpha(th.textPrimary, alpha), "Supermarket Simulator on Fire");
+    ImGui::PopFont();
+    dl->AddText(nullptr, 14.0f, ImVec2(x + 22.0f, y + 72.0f), ColAlpha(th.textSecondary, alpha),
+                "Open-source 3D shop simulator by semenseredenko00-netizen (MIT).", nullptr, width - 44.0f);
+    dl->AddText(nullptr, 13.0f, ImVec2(x + 22.0f, y + 98.0f), ColAlpha(th.textMuted, alpha),
+                "WASD + mouse or controller sticks to move and look. E / Cross to interact.", nullptr, width - 44.0f);
+    ImGui::SetCursorPos(ImVec2(x + 22.0f, y + 150.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.12f, 0.19f, 1.0f));
+    ImGui::BeginDisabled(app.launching);
+    if (ImGui::Button("PLAY SUPERMARKET", ImVec2(240.0f, 44.0f))) {
+        if (!server.IsRunning()) app.ShowToast("Local server is unavailable.", Palette::VicePink);
+        else if (realGta6.IsSessionActive() || realGta6.IsConnecting() || exeHost.IsActive())
+            app.ShowToast("Close the current embedded session first.", kDevGold);
+        else {
+            app.strictEmbeddedLaunch = true;
+            app.launchTargetUrl = server.BaseUrl() + "/vbx/supermarket_fire.html";
+            app.launchBannerTitle = "SUPERMARKET SIMULATOR";
+            app.launchSubtitle = "Loading the open-source 3D shop simulator...";
+            app.launchAccent = Palette::VicePink;
+            app.launchProgress = 0.0f; app.launchDispatched = false; app.launching = true;
+            sfx.Play(SfxId::Launch, 0.85f);
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor();
 }
 
 // ==================== TAB 5: SAAS SYSTEM & DIAGNOSTIC LOGS ====================
@@ -4513,6 +4580,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                                 wsX, wsY, wsW, wsH, combinedA);
             } else if (app.activeTab == 5) {
                 RenderLogTab(app, fonts, sfx, wsX, wsY, wsW, wsH, combinedA);
+            } else if (app.activeTab == 7) {
+                RenderCustomDevTab(app, fonts, sfx, viewportHost, exeHost, realGta6, devCtrl, sharedState, sharedMu,
+                                   wsX, wsY, wsW, wsH, combinedA);
+            } else if (app.activeTab == 8) {
+                RenderSupermarketTab(app, fonts, sfx, httpServer, exeHost, realGta6,
+                                     wsX, wsY, wsW, combinedA);
             } else if (app.activeTab == 6 && app.isFoxxyDev) {
                 RenderDeveloperTab(app, fonts, sfx, particles, httpServer, sharedState, sharedMu,
                                    devCtrl, exeHost, realGta6, overlayCfg,

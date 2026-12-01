@@ -1,13 +1,43 @@
-const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const html=fs.readFileSync('pc-emulator/web/supermarket_fire.html','utf8');
-const script=html.split('<script>')[1].split('</script>')[0];
-const handlers={};let frames=[];let nodes={};
-const draw=new Proxy({}, {get:(_,k)=>()=>{},set:()=>true});
-for(const id of ['game','cash','day','health','served','reset']) nodes[id]={textContent:'',getContext:()=>draw,addEventListener:(type,fn)=>handlers[id+type]=fn,focus:()=>{}};
-const sandbox={document:{getElementById:id=>nodes[id]},window:{addEventListener:(t,f)=>handlers[t]=f},navigator:{getGamepads:()=>[]},requestAnimationFrame:f=>frames.push(f),Math,console};
-vm.createContext(sandbox);vm.runInContext(script,sandbox);assert.equal(nodes.cash.textContent,'$40');
-frames.shift()(100);frames.shift()(116);assert.equal(nodes.day.textContent,1);
-vm.runInContext('state.x=290; state.y=190; shelves[0].stock=0; interact()',sandbox);assert.equal(vm.runInContext('shelves[0].stock',sandbox),6);assert.equal(vm.runInContext('state.cash',sandbox),35);
-vm.runInContext('shelves[0].fire=1; interact()',sandbox);assert.equal(vm.runInContext('shelves[0].fire',sandbox),0);
-vm.runInContext('state.x=125; state.y=195; state.customers.push({wait:true}); interact()',sandbox);assert.equal(vm.runInContext('state.served',sandbox),1);
-handlers.resetclick();assert.equal(nodes.cash.textContent,'$40');console.log('game loop, restocking, fire, checkout and restart passed');
+// Smoke test the bundled upstream game with minimal Three.js and browser mocks.
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const html = fs.readFileSync('pc-emulator/web/supermarket_fire.html', 'utf8');
+assert(html.includes("from './three.module.min.js'"));
+assert(!html.includes('https://unpkg.com'));
+assert(fs.existsSync('pc-emulator/third_party/supermarket-shop-simulator/LICENSE'));
+const script = html.split('<script type="module">')[1].split('</script>')[0]
+  .replace(/import \* as THREE from [^;]+;/, '');
+const handlers = {}, nodes = {}, frames = [];
+for (const id of ['stats','hint','interact','move','look'])
+  nodes[id] = {textContent:'', style:{}, classList:{add(){},remove(){}},
+    querySelector(){return {style:{}}}, addEventListener(t,f){handlers[id+t]=f}};
+let gamepads = [], hits = [];
+class Object3D {
+  constructor(){ this.position={x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z}};
+    this.rotation={set(){}}; this.userData={}; this.visible=true;
+    this.shadow={mapSize:{set(){}}}; }
+  add(){} remove(){} updateProjectionMatrix(){}
+}
+class Renderer { constructor(){this.domElement={addEventListener(){},requestPointerLock(){}};this.shadowMap={}}
+  setSize(){} setPixelRatio(){} render(){} }
+class Raycaster { intersectObjects(){return hits} }
+const THREE={Scene:Object3D, Color:Object3D, Fog:Object3D, PerspectiveCamera:Object3D,
+ WebGLRenderer:Renderer, HemisphereLight:Object3D, DirectionalLight:Object3D,
+ PointLight:Object3D, Mesh:Object3D, BoxGeometry:Object3D, MeshStandardMaterial:Object3D,
+ Vector3:Object3D, Raycaster, Clock:class {getDelta(){return .016}},
+ MathUtils:{clamp:(v,min,max)=>Math.max(min,Math.min(max,v))}};
+const sandbox={THREE,document:{querySelector:s=>nodes[s.slice(1)],getElementById:id=>nodes[id],body:{appendChild(){}}},
+ navigator:{getGamepads:()=>gamepads},addEventListener:(t,f)=>handlers[t]=f,
+ requestAnimationFrame:f=>frames.push(f),setTimeout(){}, matchMedia:()=>({matches:false}),
+ innerWidth:960,innerHeight:540,devicePixelRatio:1,performance:{now:()=>0},Math};
+vm.createContext(sandbox); vm.runInContext(script,sandbox);
+assert(frames.length>0, 'game loop initialized');
+let item={visible:true,userData:{product:true,name:'Bread',price:50}};hits=[{object:item}];
+handlers.keydown({key:'e',repeat:false}); assert.equal(item.visible,false);assert(nodes.stats.textContent.includes('$550'));
+handlers.keydown({key:'e',repeat:false}); assert(nodes.stats.textContent.includes('$550'), 'cannot sell invisible product again');
+item.visible=true; gamepads=[{axes:[0,0,0,0],buttons:[{pressed:true}]}];frames.shift()();
+assert(nodes.stats.textContent.includes('$600'), 'gamepad Cross/A interacts');
+vm.runInContext('ignite()', sandbox);
+const burning = vm.runInContext('burning', sandbox); assert(burning, 'fire starts');
+hits = [{object:burning}]; handlers.keydown({key:'e',repeat:false});
+assert.equal(vm.runInContext('burning', sandbox), null, 'fire can be extinguished');
+console.log('upstream game startup, interaction, controller and fire smoke tests passed');
