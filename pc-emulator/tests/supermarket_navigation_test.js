@@ -22,8 +22,11 @@ function extract(source, marker) {
   vm.createContext(env);
   const mounted=name==='viceos'?'isMounted':'isGameMounted'; vm.runInContext(extract(html,'function '+mounted+'('),env);assert(env[mounted]('supermarket'),name+' recognizes game as playable');
   const fn=name==='ps5'?'launchSelectedItem':'launchGame';vm.runInContext(extract(html,(name==='ps5'||name==='xbox'?'async ':'')+'function '+fn+'('),env);
-  await env[fn](market);assert.equal(win.location.href,'/vbx/supermarket_fire.html',name+' play opens game');
+  await env[fn](market);assert.equal(win.location.href,'/vbx/supermarket_menu_v2.html',name+' play opens game');
  }
- const dev=fs.readFileSync('pc-emulator/web/devos.html','utf8');assert(dev.includes("location.href='/vbx/supermarket_fire.html'"));
+ const server=fs.readFileSync('pc-emulator/src/local_server.h','utf8');
+ assert(server.includes('path == "/vbx/supermarket_menu_v2.html"'));
+ assert(server.includes('ServeEmbedded(client, "/vbx/supermarket_fire.html", headOnly, true)'), 'versioned route serves uncached embedded menu');
+ const dev=fs.readFileSync('pc-emulator/web/devos.html','utf8');assert(dev.includes("location.href='/vbx/supermarket_menu_v2.html'"));
  console.log('PS5, Xbox, ViceOS and Dev Mode supermarket launch paths verified');
 })().catch(e=>{console.error(e);process.exitCode=1});

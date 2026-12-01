@@ -507,6 +507,12 @@ private:
             return;
         }
 
+        // New URL avoids an older game page already cached by the WebView.
+        if (path == "/vbx/supermarket_menu_v2.html") {
+            ServeEmbedded(client, "/vbx/supermarket_fire.html", headOnly, true);
+            return;
+        }
+
         // 4. Embedded static web assets (/vbx/pc_overlay.js, /vbx/img/*.jpg, *.png)
         if (path.rfind("/vbx/", 0) == 0) {
             ServeEmbedded(client, path, headOnly, path == "/vbx/supermarket_fire.html");

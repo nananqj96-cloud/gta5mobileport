@@ -685,7 +685,7 @@
   // ==================== LAUNCH GAME (STRICT EMULATION LOCK + ALL MODE + FOXXY DEV .EXE) ====================
   async function launchGame(game) {
     if (!game) return;
-    if (game.id === 'supermarket') { window.location.href = '/vbx/supermarket_fire.html'; return; }
+    if (game.id === 'supermarket') { window.location.href = '/vbx/supermarket_menu_v2.html'; return; }
     if (!isGameMounted(game.id)) {
       xboxSfx('err');
       const msg = (game.id === 'gta6')

@@ -759,6 +759,20 @@ public:
             }
 
             ImGui::Spacing();
+            // Immediate access to the actual compositor fill mode, without hunting through tabs.
+            const bool fillWindow = cfg.aspectStretchMode == 0;
+            ImGui::PushStyleColor(ImGuiCol_Button, fillWindow ? ImVec4(0.12f, 0.56f, 0.72f, 1.0f) : ImVec4(0.10f, 0.11f, 0.22f, 0.96f));
+            if (ImGui::Button(fillWindow ? "STRETCH TO FILL: ON" : "STRETCH TO FILL: OFF", ImVec2(220.0f, 30.0f))) {
+                cfg.ApplyAspectPreset(fillWindow ? 0 : 1);
+                changed = true;
+            }
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::TextDisabled("Fills viewport; may distort image. More controls in Stretch tab.");
+            if (!comp.capturing) ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
+                "Stretch requires compositor capture; unavailable in direct-window fallback.");
+
+            ImGui::Spacing();
 
             // 6 Clean Sub-Tabs
             if (ImGui::BeginTabBar("##UOverlayTabs")) {

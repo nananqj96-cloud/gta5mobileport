@@ -3290,7 +3290,7 @@ static void RenderSupermarketTab(AppState& app, const FontSet& fonts, SoundEngin
             app.ShowToast("Close the current embedded session first.", kDevGold);
         else {
             app.strictEmbeddedLaunch = true;
-            app.launchTargetUrl = server.BaseUrl() + "/vbx/supermarket_fire.html";
+            app.launchTargetUrl = server.BaseUrl() + "/vbx/supermarket_menu_v2.html";
             app.launchBannerTitle = "SUPERMARKET SIMULATOR";
             app.launchSubtitle = "Loading the open-source 3D shop simulator...";
             app.launchAccent = Palette::VicePink;

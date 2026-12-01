@@ -1545,7 +1545,7 @@
   async function launchSelectedItem() {
     const item = getActiveList()[appState.selectedIdx];
     if (!item) return;
-    if (appState.activeSection === 'games' && item.id === 'supermarket') { window.location.href = '/vbx/supermarket_fire.html'; return; }
+    if (appState.activeSection === 'games' && item.id === 'supermarket') { window.location.href = '/vbx/supermarket_menu_v2.html'; return; }
 
     if (appState.activeSection === 'media') {
       playPs5Sfx('confirm');
