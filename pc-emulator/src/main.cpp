@@ -2319,6 +2319,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     const RealGta6StatusSnapshot st = realGta6.GetStatus();
     const bool isConnecting = realGta6.IsConnecting();
     const bool isLiveBg = exeHost.IsEmbedded() && realGta6.IsSessionActive();
+    const bool streamConfirmed = st.stats.connected;
     const bool chiakiInstalled = !RealGta6Controller::FindChiakiExePathW().empty();
     const auto wizSnap = ps5Wizard.GetInlineSnapshot();
     const bool pcPort = overlayCfg.pcPortShowcaseMode;
@@ -2342,7 +2343,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                         : (ps5Paired ? "RAGE 9 ENGINE READY  ·  60 FPS DX12 PC BUILD"
                                      : "SETUP REQUIRED  ·  CONFIGURE BELOW"))
             : (isLiveBg
-                ? ("LIVE IN BACKGROUND  ·  " + ps5Creds.serverNickname)
+                ? ((streamConfirmed ? "STREAM HANDSHAKE COMPLETE  ·  " : "CHIAKI WINDOW OPEN · CONNECTING  ·  ") + ps5Creds.serverNickname)
                 : (ps5Paired ? ("PS5 PAIRED  ·  " + ps5Creds.serverNickname + " (" + ps5Creds.ps5Ip + ")")
                              : "NOT PAIRED YET  ·  PAIR YOUR PS5 BELOW"));
         ImVec4 badgeCol = isLiveBg ? Palette::Emerald : (ps5Paired ? (pcPort ? Palette::VicePink : kPs5Blue) : kDevGold);
@@ -2378,7 +2379,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
     // =========================================================================
     {
         const bool hasErr = (st.phase == RealGta6Phase::Error && !st.error.empty());
-        const float heroH = hasErr ? 182.0f : (isConnecting ? 132.0f : 108.0f);
+        const float heroH = hasErr ? 250.0f : (isConnecting ? 132.0f : 108.0f);
         ImVec2 h0 = SPos(x, y), h1 = SPos(x + w, y + heroH);
         cdl->AddRectFilled(h0, h1, ColAlpha(ImVec4(0.042f, 0.036f, 0.125f, 0.88f), alpha), 13.0f);
         cdl->AddRect(h0, h1, ColAlpha(isLiveBg ? Palette::Emerald : (hasErr ? ImVec4(1.0f, 0.34f, 0.40f, 1.0f) : (pcPort ? Palette::VicePink : Palette::NebulaViolet)), 0.78f * alpha), 13.0f, 0, 1.5f);
@@ -2392,7 +2393,7 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
                          ? (isLiveBg ? "Grand Theft Auto VI Active & Ready"
                                      : (isConnecting ? "Initializing RAGE 9 DX12 Runtime..."
                                                      : "Launch Grand Theft Auto VI Directly Inside Aetherix"))
-                         : (isLiveBg ? "PS5 Remote Play Stream Connected & Ready"
+                         : (isLiveBg ? (streamConfirmed ? "PS5 stream handshake complete" : "Chiaki window open · Connecting to PS5...")
                                      : (isConnecting ? "Connecting Directly to Your PS5..."
                                                      : "Stream Your Real PS5 Strictly Inside This Aetherix Window")));
         ImGui::PopFont();
@@ -2502,8 +2503,8 @@ static void RenderRealGta6Tab(AppState& app, const FontSet& fonts, SoundEngine& 
         }
 
         if (hasErr) {
-            float errY = y + heroH - 72.0f;
-            cdl->AddRectFilled(SPos(hx, errY), SPos(x + w - 16.0f, errY + 62.0f),
+            float errY = y + heroH - 140.0f;
+            cdl->AddRectFilled(SPos(hx, errY), SPos(x + w - 16.0f, errY + 130.0f),
                                ColAlpha(ImVec4(0.32f, 0.06f, 0.09f, 0.92f), alpha), 7.0f);
             cdl->AddText(nullptr, 13.0f, SPos(hx + 10.0f, errY + 8.0f),
                          ColAlpha(ImVec4(1.0f, 0.56f, 0.56f, 1.0f), alpha),
@@ -4087,7 +4088,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 }
                 app.ShowToast(overlayCfg.pcPortShowcaseMode
                                   ? "Grand Theft Auto VI live — Press [U] for KBM, Frame Gen, ReShade & Dev Studio"
-                                  : "Real GTA 6 locked INSIDE Aetherix — Press [U] for Controls, Frame Gen & Dev Overlay Studio!",
+                                  : "Chiaki window captured — waiting for PS5 stream handshake.",
                               overlayCfg.pcPortShowcaseMode ? Palette::VicePink : kPs5Blue);
             } else {
                 {
@@ -4296,9 +4297,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 }
             }
 
-            // The stream accepts controller input only after Chiaki has a stream window.
+            // Queue Cross only after Chiaki reports the streaming handshake completed.
             // Its configured K key maps to Cross; do not touch the physical controller.
-            if (app.autoCrossPending && realGta6.IsSessionActive() && exeHost.IsEmbedded()) {
+            if (app.autoCrossPending && realGta6.IsStreaming() && exeHost.IsEmbedded()) {
                 HWND target = exeHost.GetTargetHwnd();
                 if (target && IsWindow(target)) {
                     UINT vk = GetPadActionMeta(PadAction::Cross).chiakiVk;
@@ -4306,7 +4307,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                     if (PostMessageW(target, WM_KEYDOWN, vk, keyData)) {
                         app.autoCrossHwnd = target;
                         app.autoCrossReleaseAt = GetTickCount64() + 150;
-                        app.PushLog("[PS5] Cross key queued to Chiaki stream window.");
+                        app.PushLog("[PS5] Cross key posted after PS5 stream handshake (delivery not confirmed).");
                     } else app.ShowToast("Could not send Cross to Chiaki.", Palette::VicePink);
                     app.autoCrossPending = false;
                 }

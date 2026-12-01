@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include "chiaki_diagnostics.h"
 #include "ps5_vault.h"
 #include "ps5_protocol.h"
 #include "dev_overlay.h"
@@ -592,6 +593,7 @@ public:
             std::lock_guard<std::mutex> lk(mu_);
             activeSettings_ = settings;
             lastChiakiError_.clear();
+            chiakiTransportFailure_ = false;
             recentChiakiLines_.clear();
             launchFileTime_.dwLowDateTime = 0;
             launchFileTime_.dwHighDateTime = 0;
@@ -631,31 +633,22 @@ public:
         cancelWorker_.store(true);
         Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
 
-        ULONGLONG launchedAt = 0;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            launchedAt = launchTickMs_;
-        }
-        bool endedVeryEarly = (launchedAt > 0 && (GetTickCount64() - launchedAt) < 8000ULL && !chiakiConnectedFlag_.load());
-        std::string earlyDiag;
-        if (endedVeryEarly) {
-            earlyDiag = BuildChiakiDiagnosticError(
-                "PS5 Remote Play session closed immediately after starting. "
-                "Verify Enable Remote Play is ON in PS5 Settings and no other Remote Play device is connected.");
-        }
-
+        // A failed connection can take far longer than eight seconds. Chiaki's
+        // pipe can be buffered; its session log is flushed on every line.
+        const bool connected = chiakiConnectedFlag_.load();
+        const std::string diag = connected ? std::string() : BuildChiakiDiagnosticError(
+            "Chiaki closed before the PS5 stream handshake completed. Check the PS5 and network, then retry.");
+        if (!connected && onLog_) onLog_("[REALGTA6] Stream did not connect: " + diag);
         std::lock_guard<std::mutex> lk(mu_);
         status_.stats.active = false;
         status_.stats.connected = false;
-        if (endedVeryEarly && !earlyDiag.empty()) {
+        if (!connected) {
             status_.phase = RealGta6Phase::Error;
             status_.phaseKey = "error";
-            status_.message = "PS5 Remote Play session closed before streaming started.";
-            status_.error = earlyDiag;
+            status_.message = "PS5 Remote Play could not establish a stream.";
+            status_.error = diag;
             status_.progress = 0.0f;
-        } else if (status_.phase == RealGta6Phase::Streaming ||
-                   status_.phase == RealGta6Phase::ConnectingStream ||
-                   status_.phase == RealGta6Phase::LaunchingChiaki) {
+        } else if (status_.phase != RealGta6Phase::Error) {
             status_.phase = RealGta6Phase::Idle;
             status_.phaseKey = "idle";
             status_.message.clear();
@@ -826,7 +819,7 @@ private:
         return s.substr(a, b - a);
     }
 
-    static std::string ReadLatestChiakiSessionLogError(FILETIME minFileTime) {
+    static std::wstring FindLatestChiakiSessionLog(FILETIME minFileTime) {
         // chiaki-ng writes sanitized session logs to %APPDATA%\Chiaki\Chiaki\log\chiaki_session_*.log
         // (and on some Qt configs %LOCALAPPDATA%\Chiaki\Chiaki\log\). Scan both for the newest log
         // created at or after chiaki.exe launch and extract the most specific [E] error line.
@@ -858,6 +851,11 @@ private:
             FindClose(hFind);
         }
 
+        return newestPath;
+    }
+
+    static std::string ReadLatestChiakiSessionLogError(FILETIME minFileTime) {
+        std::wstring newestPath = FindLatestChiakiSessionLog(minFileTime);
         if (newestPath.empty()) return "";
 
         // MSVC std::ifstream accepts wide wchar_t* paths natively (works for non-ASCII Windows usernames)
@@ -871,6 +869,7 @@ private:
             if (trimmed.empty()) continue;
             std::string low = ps5_proto::ToLowerAsciiStr(trimmed);
             if (!IsSafeDiagnosticLine(low)) continue;
+            if (ChiakiTransportFailure(trimmed)) return ChiakiTransportHelp();
             if (trimmed.find("] [E] ") != std::string::npos ||
                 low.find("failed") != std::string::npos ||
                 low.find("rejected") != std::string::npos ||
@@ -895,16 +894,20 @@ private:
 
     std::string BuildChiakiDiagnosticError(const std::string& fallbackMsg) const {
         std::string capturedErr;
+        bool transportFailure = false;
         std::string lastLine;
         FILETIME ft{};
         {
             std::lock_guard<std::mutex> lk(mu_);
             capturedErr = lastChiakiError_;
+            transportFailure = chiakiTransportFailure_;
             if (!recentChiakiLines_.empty()) lastLine = recentChiakiLines_.back();
             ft = launchFileTime_;
         }
 
+        if (transportFailure) return ChiakiTransportHelp();
         std::string logFileErr = ReadLatestChiakiSessionLogError(ft);
+        if (logFileErr == ChiakiTransportHelp()) return logFileErr;
         std::string specific = !logFileErr.empty() ? logFileErr : capturedErr;
 
         DWORD exitCode = 0;
@@ -939,6 +942,10 @@ private:
         if (trimmed.empty()) return;
         std::string low = ps5_proto::ToLowerAsciiStr(trimmed);
 
+        if (ChiakiTransportFailure(trimmed)) {
+            std::lock_guard<std::mutex> lk(mu_);
+            chiakiTransportFailure_ = true;
+        }
         if (IsSafeDiagnosticLine(low)) {
             std::lock_guard<std::mutex> lk(mu_);
             if (recentChiakiLines_.size() >= 24) {
@@ -956,15 +963,7 @@ private:
             }
         }
 
-        if (low.find("stream session started") != std::string::npos ||
-            low.find("ctrl connected") != std::string::npos ||
-            low.find("takion connected") != std::string::npos ||
-            low.find("video decoder") != std::string::npos ||
-            low.find("session started") != std::string::npos) {
-            chiakiConnectedFlag_.store(true);
-            std::lock_guard<std::mutex> lk(mu_);
-            status_.stats.connected = true;
-        }
+        if (ChiakiStreamHandshakeComplete(trimmed)) chiakiConnectedFlag_.store(true);
         size_t plPos = low.find("packet loss");
         if (plPos != std::string::npos) {
             const char* p = trimmed.c_str() + plPos;
@@ -1168,16 +1167,7 @@ private:
         Ps5CredentialVault::ScrubEphemeralChiakiRegistry(false);
         if (cancelWorker_.load()) return;
 
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            status_.phase = RealGta6Phase::Streaming;
-            status_.phaseKey = "streaming";
-            status_.message = "PS5 Live Stream Locked Inside Aetherix";
-            status_.progress = 1.0f;
-            status_.stats.active = true;
-            status_.stats.connected = true;
-        }
-        if (onLog_) onLog_("[REALGTA6] Live PS5 stream active strictly inside Aetherix window.");
+        if (onLog_) onLog_("[REALGTA6] Chiaki window captured; waiting for PS5 stream handshake (not connected yet).");
 
         RunLiveStatsLoop(creds, cfg);
     }
@@ -1192,6 +1182,31 @@ private:
             if (cancelWorker_.load() || !devCtrl_->IsTargetAlive()) break;
 
             ULONGLONG nowMs = GetTickCount64();
+            // chiaki-ng flushes its session file per line, while stdout may be
+            // buffered until exit. Do not interpret the Qt window as a connection.
+            FILETIME launchFt{};
+            { std::lock_guard<std::mutex> lk(mu_); launchFt = launchFileTime_; }
+            std::wstring path = FindLatestChiakiSessionLog(launchFt);
+            if (!path.empty() && !chiakiConnectedFlag_.load()) {
+                std::ifstream log(path.c_str());
+                std::string line;
+                while (std::getline(log, line)) {
+                    if (ChiakiStreamHandshakeComplete(line)) { chiakiConnectedFlag_.store(true); break; }
+                }
+            }
+            bool reportConnected = false;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (chiakiConnectedFlag_.load() && status_.phase == RealGta6Phase::ConnectingStream) {
+                    status_.phase = RealGta6Phase::Streaming;
+                    status_.phaseKey = "streaming";
+                    status_.message = "PS5 stream handshake completed.";
+                    status_.progress = 1.0f;
+                    status_.stats.connected = true;
+                    reportConnected = true;
+                }
+            }
+            if (reportConnected && onLog_) onLog_("[REALGTA6] PS5 stream handshake completed.");
             double dtSec = std::max(0.25, static_cast<double>(nowMs - prevTimeMs) / 1000.0);
             uint64_t curReadBytes = devCtrl_->QueryTargetReadBytes();
             double mbps = 0.0;
@@ -1214,8 +1229,8 @@ private:
             }
 
             std::lock_guard<std::mutex> lk(mu_);
-            status_.stats.active = true;
-            status_.stats.connected = true;
+            status_.stats.active = chiakiConnectedFlag_.load();
+            status_.stats.connected = chiakiConnectedFlag_.load();
             if (mbps > 0.1 && mbps < 150.0) {
                 status_.stats.bitrateMbps = mbps;
             } else if (status_.stats.bitrateMbps <= 0.1) {
@@ -1235,6 +1250,7 @@ private:
     RealGta6Settings activeSettings_;
     RealGta6StatusSnapshot status_;
     std::string lastChiakiError_;
+    bool chiakiTransportFailure_ = false;
     std::vector<std::string> recentChiakiLines_;
     FILETIME launchFileTime_{};
     ULONGLONG launchTickMs_ = 0;
