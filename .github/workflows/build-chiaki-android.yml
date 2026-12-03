@@ -67,6 +67,16 @@ jobs:
           print("abiFilters arm64-v8a injected")
           PY
 
+      - name: Install protoc 29 + Python protobuf (Takion proto codegen)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v29.0/protoc-29.0-linux-x86_64.zip
+          mkdir -p protoc && unzip -o -q protoc.zip -d protoc
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+          pip3 install --break-system-packages 'protobuf>=5,<6'
+          "$RUNNER_TEMP/protoc/bin/protoc" --version
+
       - name: Build Chiaki Android release APK (unsigned)
         env:
           ANDROID_HOME: ${{ steps.sdk.outputs.sdk }}
