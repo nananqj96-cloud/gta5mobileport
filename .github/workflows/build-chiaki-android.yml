@@ -1,0 +1,126 @@
+name: Build Chiaki Android Remote Play APK
+
+# Builds the open-source Chiaki-ng Android client (direct phone <-> PS5 remote
+# play, no PC required) and publishes a signed arm64 APK to releases/.
+# Chiaki-ng: https://github.com/chiaki-ng/chiaki-ng (AGPLv3 + OpenSSL)
+
+on:
+  push:
+    branches: ["main", "arena/*"]
+    paths:
+      - ".github/workflows/build-chiaki-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-chiaki-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Aetherix repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android SDK packages (platform 35, NDK 28.2, CMake 3.22)
+        id: sdk
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDM" --licenses >/dev/null 2>&1 || true
+          "$SDM" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1" "platform-tools"
+          echo "sdk=$SDK" >> "$GITHUB_OUTPUT"
+          echo "build_tools=$SDK/build-tools/35.0.0" >> "$GITHUB_OUTPUT"
+
+      - name: Clone chiaki-ng at pinned commit
+        run: |
+          set -euo pipefail
+          CHI=43728af2e639fecb8a7af1cd68c29820a40de973
+          git init "$RUNNER_TEMP/chiaki-ng"
+          cd "$RUNNER_TEMP/chiaki-ng"
+          git remote add origin https://github.com/chiaki-ng/chiaki-ng.git
+          git fetch --depth 1 origin "$CHI"
+          git checkout FETCH_HEAD
+          git submodule update --init third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl
+          git log -1 --oneline
+
+      - name: Restrict native build to arm64-v8a (faster, covers modern phones)
+        run: |
+          python3 - <<'PY'
+          p = "/tmp/placeholder"
+          import os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "chiaki-ng/android/app/build.gradle")
+          s = open(p).read()
+          old = "        minSdk 24\n"
+          assert old in s, "minSdk anchor not found"
+          s = s.replace(old, old + '        ndk { abiFilters "arm64-v8a" }\n', 1)
+          open(p, "w").write(s)
+          print("abiFilters arm64-v8a injected")
+          PY
+
+      - name: Build Chiaki Android release APK (unsigned)
+        env:
+          ANDROID_HOME: ${{ steps.sdk.outputs.sdk }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/chiaki-ng/android"
+          echo "sdk.dir=${{ steps.sdk.outputs.sdk }}" > local.properties
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/release/
+
+      - name: Sign APK (zipalign + apksigner v1/v2/v3)
+        env:
+          BUILD_TOOLS: ${{ steps.sdk.outputs.build_tools }}
+        run: |
+          set -euo pipefail
+          UNSIGNED="$RUNNER_TEMP/chiaki-ng/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED="$RUNNER_TEMP/chiaki-aligned.apk"
+          OUT="releases/Chiaki-Remote-Play.apk"
+          mkdir -p releases
+          keytool -genkeypair -noprompt \
+            -alias chiaki -keyalg RSA -keysize 2048 -validity 10000 \
+            -keystore "$RUNNER_TEMP/chiaki.jks" \
+            -storepass chiakipass -keypass chiakipass \
+            -dname "CN=Chiaki Remote Play, OU=Android, O=Aetherix, L=Thessaloniki, ST=Central Macedonia, C=GR"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/chiaki.jks" --ks-key-alias chiaki \
+            --ks-pass pass:chiakipass --key-pass pass:chiakipass \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT" "$ALIGNED"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUT"
+          "$BUILD_TOOLS/zipalign" -c 4 "$OUT"
+          ls -lh "$OUT"
+
+      - name: Verify APK badging
+        env:
+          BUILD_TOOLS: ${{ steps.sdk.outputs.build_tools }}
+        run: |
+          "$BUILD_TOOLS/aapt2" dump badging releases/Chiaki-Remote-Play.apk | head -20
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chiaki-Remote-Play-APK
+          path: releases/Chiaki-Remote-Play.apk
+
+      - name: Commit signed APK to branch
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f releases/Chiaki-Remote-Play.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "Build Chiaki Android Remote Play APK (direct PS5, arm64) [skip ci]"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
