@@ -152,7 +152,7 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "Build Chiaki Android Remote Play APK (direct PS5, arm64) [skip ci]"
             git pull --rebase origin "${{ github.ref_name }}"
-            git push origin HEAD:${{ github.ref_name }}"
+            git push origin HEAD:${{ github.ref_name }}
           else
             echo "No APK changes to commit."
           fi
