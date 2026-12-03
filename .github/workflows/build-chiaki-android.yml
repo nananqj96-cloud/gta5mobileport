@@ -150,5 +150,9 @@ jobs:
           git add -f releases/Chiaki-Remote-Play.apk
           if ! git diff --cached --quiet; then
             git commit -m "Build Chiaki Android Remote Play APK (direct PS5, arm64) [skip ci]"
-            git push origin HEAD:${{ github.ref_name }}
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push origin HEAD:${{ github.ref_name }}" && break
+              echo "push attempt $i failed, retrying..."
+              sleep 5
+            done
           fi
