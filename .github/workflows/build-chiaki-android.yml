@@ -71,11 +71,20 @@ jobs:
         env:
           ANDROID_HOME: ${{ steps.sdk.outputs.sdk }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           cd "$RUNNER_TEMP/chiaki-ng/android"
           echo "sdk.dir=${{ steps.sdk.outputs.sdk }}" > local.properties
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace > /tmp/gradle.log 2>&1
+          CODE=$?
+          set -e
+          tail -n 60 /tmp/gradle.log
+          if [ "$CODE" -ne 0 ]; then
+            echo "===== GRADLE FAILURE ANNOTATIONS (last 40 lines) ====="
+            tail -n 40 /tmp/gradle.log | while IFS= read -r line; do echo "::error::${line}"; done
+            exit "$CODE"
+          fi
           ls -lh app/build/outputs/apk/release/
 
       - name: Sign APK (zipalign + apksigner v1/v2/v3)
