@@ -83,10 +83,12 @@ jobs:
           if [ "$CODE" -ne 0 ]; then
             echo "===== GRADLE FAILURE CONTEXT ====="
             {
+              echo "--- CMake Error blocks (with context) ---"
+              grep -n -A 10 "CMake Error" /tmp/gradle.log | head -70
+              echo "--- Configuring incomplete context ---"
+              grep -n -B 3 -A 3 "Configuring incomplete" /tmp/gradle.log | head -30
               echo "--- What went wrong block ---"
-              awk '/\* What went wrong:/{f=1} f{print; c++} c>22{exit}' /tmp/gradle.log
-              echo "--- Caused by / error lines ---"
-              grep -E "Caused by:|Execution failed|FAILED|CMake Error|Could not|error:|Unable to|not found|No such file|Exception|e: " /tmp/gradle.log | head -40
+              awk '/\* What went wrong:/{f=1} f{print; c++} c>15{exit}' /tmp/gradle.log
             } > /tmp/gradle-errors.txt
             cat /tmp/gradle-errors.txt
             while IFS= read -r line; do echo "::error::${line}"; done < /tmp/gradle-errors.txt
