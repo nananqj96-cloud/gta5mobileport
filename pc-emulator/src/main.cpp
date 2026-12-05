@@ -10,6 +10,7 @@
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi.h>
+#include <dxgi1_5.h>
 
 #include "imgui.h"
 #include "imgui_impl_win32.h"
@@ -29,6 +30,7 @@
 #include "kbm_controller.h"
 #include "media_recorder.h"
 #include "real_gta6_overlay_ui.h"
+#include "frame_gen_pacing.h"
 #include "saas_theme.h"
 #include "ui_draw.h"
 #include "saas_views.h"
@@ -83,6 +85,8 @@ static vicebox::KbmControllerEngine*      g_KbmEngine    = nullptr;
 static vicebox::RealGta6OverlayConfig*    g_OverlayCfg   = nullptr;
 static vicebox::RealGta6OverlayUi*        g_OverlayUi    = nullptr;
 static bool g_IsRealGta6Live = false;
+// True when DXGI supports tearing present (needed for Frame Gen targets above 60 FPS).
+static bool g_AllowTearing = false;
 static bool g_BorderlessFs = false;
 static WINDOWPLACEMENT g_PrevPlacement = { sizeof(WINDOWPLACEMENT) };
 
@@ -173,6 +177,20 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
     sd.BufferDesc.RefreshRate.Numerator = 60;
     sd.BufferDesc.RefreshRate.Denominator = 1;
     sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    g_AllowTearing = false;
+    {
+        IDXGIFactory1* f1 = nullptr;
+        IDXGIFactory5* f5 = nullptr;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f1))) && SUCCEEDED(f1->QueryInterface(IID_PPV_ARGS(&f5)))) {
+            BOOL allow = FALSE;
+            if (SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow) {
+                g_AllowTearing = true;
+            }
+        }
+        if (f5) f5->Release();
+        if (f1) f1->Release();
+    }
+    if (g_AllowTearing) sd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hWnd;
     sd.SampleDesc.Count = 1;
@@ -4721,7 +4739,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         }
 
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        g_pSwapChain->Present(1, 0);
+        // Frame Gen targets above 60 FPS present uncapped (tearing, windowed). Otherwise vsync.
+        const bool uncapped = g_AllowTearing && g_IsRealGta6Live &&
+                              FrameGenNeedsUncappedPresent(overlayCfg.frameGenEnabled, overlayCfg.frameGenTargetFps);
+        if (uncapped) g_pSwapChain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
+        else          g_pSwapChain->Present(1, 0);
     }
 
     mediaRecorder.Shutdown();

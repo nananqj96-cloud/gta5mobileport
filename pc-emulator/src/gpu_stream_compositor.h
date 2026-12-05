@@ -29,6 +29,7 @@
 #include <string>
 
 #include "real_gta6_config.h"
+#include "frame_gen_pacing.h"
 
 namespace vicebox {
 
@@ -94,6 +95,7 @@ public:
         lastUniqueMs_ = 0.0;
         avgUniquePeriodMs_ = 33.333;
         lastFakePaceMs_ = 0.0;
+        lastFgPresentMs_ = 0.0;
         lastOutputFpsTickMs_ = NowMs();
         outputFramesInWindow_ = 0;
         uniqueFramesInWindow_ = 0;
@@ -236,24 +238,33 @@ public:
         if (hasCurrUnique_ && allowPresentAdvance) {
             float interpT = 1.0f;
             bool isGen = false;
-            if (cfg.frameGenEnabled && hasPrevUnique_ && !lastSceneCut_ && !cfg.fakeFpsEnabled) {
-                if (isNewUniqueFrame && pendingMidFrame_) {
-                    interpT = 0.5f;
-                    isGen = true;
-                    pendingMidFrame_ = false;
-                    ++generatedFrameCount_;
-                    telemetry_.generatedFrames = generatedFrameCount_;
+            bool presentDue = true;
+            const bool fgActive = cfg.frameGenEnabled && hasPrevUnique_ && !lastSceneCut_ && !cfg.fakeFpsEnabled;
+            if (fgActive) {
+                // Target-FPS pacer: present one frame each 1/target seconds. The phase between
+                // the previous and newest real frame drives the blend, so 60..320 FPS all use the
+                // same optical-flow pass (generated frames are interpolated, not repeated).
+                const int target = ClampFrameGenTarget(cfg.frameGenTargetFps);
+                if (hasDisplayedFrame_ && !FrameGenPresentDue(t0, lastFgPresentMs_, target)) {
+                    presentDue = false;
                 } else {
-                    interpT = 1.0f;
-                    isGen = false;
+                    lastFgPresentMs_ = t0;
+                    interpT = FrameGenPhase(t0, lastUniqueMs_, avgUniquePeriodMs_);
+                    isGen = interpT < 0.999f;
+                    if (isGen) {
+                        ++generatedFrameCount_;
+                        telemetry_.generatedFrames = generatedFrameCount_;
+                    }
                 }
             }
-            telemetry_.showingGenFrame = isGen;
+            if (presentDue) {
+                telemetry_.showingGenFrame = isGen;
 
-            RunCompositeAndReshadePass(cfg, interpT);
-            hasDisplayedFrame_ = true;
-            ++outputFrameCount_;
-            ++outputFramesInWindow_;
+                RunCompositeAndReshadePass(cfg, interpT);
+                hasDisplayedFrame_ = true;
+                ++outputFrameCount_;
+                ++outputFramesInWindow_;
+            }
         }
 
         // 5) Update live FPS telemetry every 500ms
@@ -1404,6 +1415,7 @@ float4 PSComposite(VSOut i) : SV_Target {
     double   lastUniqueMs_        = 0.0;
     double   avgUniquePeriodMs_   = 33.333;
     double   lastFakePaceMs_      = 0.0;
+    double   lastFgPresentMs_     = 0.0;   // Last presented frame-gen output (target FPS pacer)
     double   lastOutputFpsTickMs_ = 0.0;
     int      outputFramesInWindow_ = 0;
     int      uniqueFramesInWindow_ = 0;

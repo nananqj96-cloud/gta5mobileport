@@ -218,6 +218,7 @@ struct RealGta6OverlayConfig {
     float frameGenSceneCut     = 0.20f; // Scene-cut detector threshold
     bool  frameGenSplitCompare = false; // Optional split-screen compare (Left: 30 FPS / Right: 60 FG)
     float frameGenSplitPos     = 0.50f;
+    int   frameGenTargetFps    = 60;    // Output target 60 .. 320 FPS (paced generated frames)
 
     // -------------------------------------------------------------------------
     // 5. ReShade-Style Real-Time GPU HLSL Post-Processing (All Toggles + Sliders!)
@@ -525,6 +526,7 @@ struct RealGta6OverlayConfig {
         f << "fg_scene_cut=" << frameGenSceneCut << "\n";
         f << "fg_split=" << (frameGenSplitCompare ? 1 : 0) << "\n";
         f << "fg_split_pos=" << frameGenSplitPos << "\n";
+        f << "fg_target_fps=" << frameGenTargetFps << "\n";
         f << "rs_enabled=" << (reshadeEnabled ? 1 : 0) << "\n";
         f << "rs_cas_on=" << (fxCasEnabled ? 1 : 0) << "\n";
         f << "rs_cas=" << fxCasStrength << "\n";
@@ -624,6 +626,7 @@ struct RealGta6OverlayConfig {
             else if (k == "fg_scene_cut") frameGenSceneCut = std::clamp(toFlt(0.20f), 0.05f, 0.60f);
             else if (k == "fg_split") frameGenSplitCompare = toBool();
             else if (k == "fg_split_pos") frameGenSplitPos = std::clamp(toFlt(0.5f), 0.05f, 0.95f);
+            else if (k == "fg_target_fps") frameGenTargetFps = std::clamp(toInt(60), 60, 320);
             else if (k == "rs_enabled") reshadeEnabled = toBool();
             else if (k == "rs_cas_on") fxCasEnabled = toBool();
             else if (k == "rs_cas") fxCasStrength = std::clamp(toFlt(0.65f), 0.0f, 1.5f);

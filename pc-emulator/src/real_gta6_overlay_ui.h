@@ -681,7 +681,8 @@ public:
 
         // Theme-aware backdrop veil strictly inside the ViceBox X viewport
         const SaasTheme& th = GetActiveTheme();
-        ImDrawList* bgDl = ImGui::GetForegroundDrawList();
+        // Must be the BACKGROUND draw list: the foreground list renders above every window and was greying out the menu itself.
+        ImDrawList* bgDl = ImGui::GetBackgroundDrawList();
         bgDl->AddRectFilled(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + vpH),
                             ImGui::ColorConvertFloat4ToU32(ImVec4(th.bgVoidTop.x, th.bgVoidTop.y, th.bgVoidTop.z, 0.56f)));
 
@@ -742,7 +743,7 @@ public:
 
                 quickToggle("kbm", "Minecraft Mouse/KBM", cfg.kbmEnabled, ImVec4(0.36f, 0.24f, 0.88f, 1.0f));
                 ImGui::SameLine();
-                quickToggle("fg", "30->60 FrameGen", cfg.frameGenEnabled, ImVec4(0.10f, 0.56f, 0.44f, 1.0f));
+                quickToggle("fg", "Frame Gen", cfg.frameGenEnabled, ImVec4(0.10f, 0.56f, 0.44f, 1.0f));
                 ImGui::SameLine();
                 quickToggle("rs", "ReShade FX", cfg.reshadeEnabled, ImVec4(0.72f, 0.20f, 0.58f, 1.0f));
                 ImGui::SameLine();
@@ -780,7 +781,7 @@ public:
                     changed |= RenderKbmTab(cfg, kbm, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
-                if (ImGui::BeginTabItem("  30->60 Frame Gen & Fake FPS  ")) {
+                if (ImGui::BeginTabItem("  Frame Gen  ")) {
                     changed |= RenderFrameGenTab(cfg, comp, boldFont, monoFont);
                     ImGui::EndTabItem();
                 }
@@ -1130,6 +1131,15 @@ private:
     // =========================================================================
     // TAB 2: ULTRA-LIGHTWEIGHT GTX 1050 30->60 FPS FRAME GEN + FAKE FPS LIMITER
     // =========================================================================
+    static int CurrentMonitorRefreshHz() {
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) {
+            return static_cast<int>(dm.dmDisplayFrequency);
+        }
+        return 60;
+    }
+
     bool RenderFrameGenTab(RealGta6OverlayConfig& cfg, const CompositorTelemetry& comp,
                            ImFont* boldFont, ImFont* monoFont) {
         bool changed = false;
@@ -1137,13 +1147,13 @@ private:
 
         ImGui::PushFont(boldFont);
         ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f),
-                           "OPEN-SOURCE GPU OPTICAL-FLOW 30 -> 60 FPS FRAME GENERATION (GTX 1050 OPTIMIZED)");
+                           "FRAME GENERATION  -  TARGET 60 TO 320 FPS (GTX 1050 OPTIMIZED)");
         ImGui::PopFont();
         ImGui::TextWrapped("Generates smooth intermediate motion-compensated frames directly on your GPU using lightweight "
                            "block-matching SAD optical flow + static HUD protection (~0.5 - 1.2ms on a GTX 1050).");
         ImGui::Spacing();
 
-        if (ImGui::Checkbox("Enable 30 -> 60 FPS Frame Generation", &cfg.frameGenEnabled)) changed = true;
+        if (ImGui::Checkbox("Enable Frame Generation", &cfg.frameGenEnabled)) changed = true;
         ImGui::SameLine(340.0f);
         ImGui::PushFont(monoFont);
         ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f),
@@ -1151,6 +1161,37 @@ private:
                            comp.sourceFps, comp.outputFps, comp.gpuPipelineMs,
                            static_cast<unsigned long long>(comp.generatedFrames));
         ImGui::PopFont();
+
+        ImGui::Spacing();
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f), "OUTPUT TARGET");
+        ImGui::PopFont();
+        {
+            int target = cfg.frameGenTargetFps;
+            ImGui::SetNextItemWidth(420.0f);
+            if (ImGui::SliderInt("Target FPS##fgtarget", &target, 60, 320, "%d FPS")) {
+                cfg.frameGenTargetFps = std::clamp(target, 60, 320);
+                changed = true;
+            }
+            const int presets[5] = { 60, 120, 144, 240, 320 };
+            for (int i = 0; i < 5; ++i) {
+                if (i > 0) ImGui::SameLine();
+                char lbl[16];
+                std::snprintf(lbl, sizeof(lbl), "%d##fgp%d", presets[i], presets[i]);
+                if (ImGui::Button(lbl, ImVec2(64.0f, 26.0f))) {
+                    cfg.frameGenTargetFps = presets[i];
+                    changed = true;
+                }
+            }
+            const int hz = CurrentMonitorRefreshHz();
+            if (cfg.frameGenTargetFps > hz) {
+                ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
+                    "Your monitor refreshes at %d Hz. Targets above that use tearing (uncapped) presentation, "
+                    "but only a higher-refresh display can show every frame.", hz);
+            } else {
+                ImGui::TextDisabled("Monitor refresh: %d Hz", hz);
+            }
+        }
 
         ImGui::Spacing();
         const char* fgQuals[3] = {
