@@ -33,6 +33,12 @@ int main() {
     CHECK(!FrameGenNeedsUncappedPresent(true, 60));
     CHECK(FrameGenNeedsUncappedPresent(true, 120));
 
+    // Recommended ceiling is 120; typing above it warns, but the value is still accepted up to 320.
+    CHECK(!FrameGenAboveRecommended(60));
+    CHECK(!FrameGenAboveRecommended(120));
+    CHECK(FrameGenAboveRecommended(121));
+    CHECK(FrameGenAboveRecommended(320));
+
     if (failures == 0) std::printf("frame_gen_pacing_test: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

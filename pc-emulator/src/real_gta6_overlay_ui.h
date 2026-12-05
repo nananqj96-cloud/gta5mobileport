@@ -1167,13 +1167,16 @@ private:
         ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f), "OUTPUT TARGET");
         ImGui::PopFont();
         {
+            // Typed value (any integer 60..320). 120 is the recommended max; above it we warn.
             int target = cfg.frameGenTargetFps;
-            ImGui::SetNextItemWidth(420.0f);
-            if (ImGui::SliderInt("Target FPS##fgtarget", &target, 60, 320, "%d FPS")) {
-                cfg.frameGenTargetFps = std::clamp(target, 60, 320);
+            ImGui::SetNextItemWidth(160.0f);
+            if (ImGui::InputInt("Target FPS##fgtarget", &target, 1, 10)) {
+                cfg.frameGenTargetFps = ClampFrameGenTarget(target);
                 changed = true;
             }
-            const int presets[5] = { 60, 120, 144, 240, 320 };
+            ImGui::SameLine();
+            ImGui::TextDisabled("(60 - 320)   Recommended max: %d", kFrameGenRecommendedMax);
+            const int presets[5] = { 60, 90, 120, 144, 240 };
             for (int i = 0; i < 5; ++i) {
                 if (i > 0) ImGui::SameLine();
                 char lbl[16];
@@ -1183,11 +1186,16 @@ private:
                     changed = true;
                 }
             }
+            if (FrameGenAboveRecommended(cfg.frameGenTargetFps)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
+                    "WARNING: %d FPS is above the recommended %d. On a GTX 1050 the game might lag; "
+                    "a steady 60-120 FPS often looks better than 320.",
+                    cfg.frameGenTargetFps, kFrameGenRecommendedMax);
+            }
             const int hz = CurrentMonitorRefreshHz();
             if (cfg.frameGenTargetFps > hz) {
                 ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
-                    "Your monitor refreshes at %d Hz. Targets above that use tearing (uncapped) presentation, "
-                    "but only a higher-refresh display can show every frame.", hz);
+                    "Your monitor refreshes at %d Hz, so frames above that are not all visible.", hz);
             } else {
                 ImGui::TextDisabled("Monitor refresh: %d Hz", hz);
             }

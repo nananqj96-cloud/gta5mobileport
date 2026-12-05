@@ -8,6 +8,7 @@ namespace vicebox {
 
 constexpr int kFrameGenTargetMin = 60;
 constexpr int kFrameGenTargetMax = 320;
+constexpr int kFrameGenRecommendedMax = 120; // Above this a GTX 1050 class GPU may lag
 
 inline int ClampFrameGenTarget(int fps) {
     return std::clamp(fps, kFrameGenTargetMin, kFrameGenTargetMax);
@@ -27,6 +28,11 @@ inline float FrameGenPhase(double nowMs, double lastRealMs, double periodMs) {
     const double period = std::max(8.0, periodMs);
     const double p = (nowMs - lastRealMs) / period;
     return static_cast<float>(std::clamp(p, 0.0, 1.0));
+}
+
+// True when the user typed a target above the recommended ceiling (shows a lag warning).
+inline bool FrameGenAboveRecommended(int targetFps) {
+    return ClampFrameGenTarget(targetFps) > kFrameGenRecommendedMax;
 }
 
 // Uncapped (tearing) presentation is only needed when the target exceeds the
