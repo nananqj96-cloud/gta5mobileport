@@ -198,7 +198,8 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
     sd.SampleDesc.Count = 1;
     sd.SampleDesc.Quality = 0;
     sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    // Tearing (uncapped Frame Gen above 60 FPS) only works with a flip-model swapchain.
+    sd.SwapEffect = g_AllowTearing ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;
 
     UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
     D3D_FEATURE_LEVEL featureLevel;
@@ -211,6 +212,7 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
     if (FAILED(res) && (sd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) {
         // Some drivers reject the tearing swapchain flag. Retry without it (tearing is optional).
         sd.Flags = baseSwapFlags;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         g_AllowTearing = false;
         res = D3D11CreateDeviceAndSwapChain(
             nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,

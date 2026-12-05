@@ -7,6 +7,7 @@
 #include "real_gta6_config.h"
 #include "gpu_stream_compositor.h"
 #include "kbm_controller.h"
+#include "fg_model_store.h"
 #include "media_recorder.h"
 
 #include <algorithm>
@@ -1198,6 +1199,42 @@ private:
                     "Your monitor refreshes at %d Hz, so frames above that are not all visible.", hz);
             } else {
                 ImGui::TextDisabled("Monitor refresh: %d Hz", hz);
+            }
+        }
+
+        ImGui::Spacing();
+        ImGui::PushFont(boldFont);
+        ImGui::TextColored(ImVec4(0.18f, 0.92f, 1.0f, 1.0f), "FRAME GEN MODEL");
+        ImGui::PopFont();
+        {
+            // Selector items: Default + every catalog model, separated by NUL for ImGui::Combo.
+            std::string items = "Default (built-in GTX 1050 optical flow)";
+            items.push_back('\0');
+            for (int i = 0; i < kFgModelCount; ++i) {
+                items += kFgModels[i].name;
+                items.push_back('\0');
+            }
+            items.push_back('\0');
+            int sel = std::clamp(cfg.frameGenModel, 0, kFgModelCount);
+            ImGui::SetNextItemWidth(420.0f);
+            if (ImGui::Combo("Model##fgmodel", &sel, items.c_str())) {
+                cfg.frameGenModel = sel;
+                changed = true;
+            }
+            FgModelDownloader& dl = FgModelDownloader::Get();
+            if (sel > 0) {
+                const FgModelInfo& m = kFgModels[sel - 1];
+                ImGui::TextWrapped("%s", m.detail);
+                if (dl.IsBusy()) {
+                    ImGui::ProgressBar(static_cast<float>(dl.Progress()), ImVec2(320.0f, 0.0f));
+                } else if (FgModelDownloader::IsReady(m)) {
+                    ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f), "Model file ready on this PC.");
+                } else if (ImGui::Button("Download model from the cloud", ImVec2(260.0f, 28.0f))) {
+                    dl.StartDownload(m);
+                }
+                if (!dl.Status().empty()) ImGui::TextDisabled("%s", dl.Status().c_str());
+                ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
+                    "Neural inference is not wired up yet: frames still use the Default optical flow.");
             }
         }
 
