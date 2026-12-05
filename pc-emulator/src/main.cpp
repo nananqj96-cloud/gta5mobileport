@@ -87,6 +87,7 @@ static vicebox::RealGta6OverlayUi*        g_OverlayUi    = nullptr;
 static bool g_IsRealGta6Live = false;
 // True when DXGI supports tearing present (needed for Frame Gen targets above 60 FPS).
 static bool g_AllowTearing = false;
+static std::wstring g_LastStartupError;
 static bool g_BorderlessFs = false;
 static WINDOWPLACEMENT g_PrevPlacement = { sizeof(WINDOWPLACEMENT) };
 
@@ -190,6 +191,7 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
         if (f5) f5->Release();
         if (f1) f1->Release();
     }
+    const UINT baseSwapFlags = sd.Flags;
     if (g_AllowTearing) sd.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hWnd;
@@ -206,6 +208,15 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
         featureLevels, 2, D3D11_SDK_VERSION,
         &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+    if (FAILED(res) && (sd.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) {
+        // Some drivers reject the tearing swapchain flag. Retry without it (tearing is optional).
+        sd.Flags = baseSwapFlags;
+        g_AllowTearing = false;
+        res = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
+            featureLevels, 2, D3D11_SDK_VERSION,
+            &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
+    }
     if (FAILED(res)) {
         // Fallback if GPU driver doesn't expose VIDEO_SUPPORT
         createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -220,7 +231,11 @@ static bool CreateDeviceD3D(HWND hWnd, std::string& outGpuName) {
             featureLevels, 2, D3D11_SDK_VERSION,
             &sd, &g_pSwapChain, &g_pd3dDevice, &featureLevel, &g_pd3dDeviceContext);
     }
-    if (FAILED(res)) return false;
+    if (FAILED(res)) {
+        g_LastStartupError = L"Could not create the Direct3D 11 device or swapchain (HRESULT 0x" +
+                             std::to_wstring(static_cast<unsigned long>(res)) + L"). Update your GPU driver.";
+        return false;
+    }
 
     // Enable D3D11 multithread protection so WGC, GPU VideoProcessor, and Hardware H.264 MFT share the device safely
     ID3D11Multithread* d3dMt = nullptr;
@@ -3943,6 +3958,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     }
 
     if (!CreateDeviceD3D(g_hWnd, app.hw.gpuName)) {
+        MessageBoxW(nullptr, g_LastStartupError.empty() ? L"Aetherix could not start the graphics device." : g_LastStartupError.c_str(),
+                    L"Aetherix failed to start", MB_OK | MB_ICONERROR);
         CleanupDeviceD3D();
         UnregisterClassW(wc.lpszClassName, hInstance);
         return 1;
