@@ -34,6 +34,7 @@
 #include "frame_gen_pacing.h"
 #include "fg_model_store.h"
 #include "rife_onnx.h"
+#include "stretch_layout.h"
 
 namespace vicebox {
 
@@ -274,7 +275,7 @@ public:
                 bool usedNeural = false;
                 if (isGen && NeuralRunning(cfg)) {
                     rife_->Request(interpT);
-                    usedNeural = PresentNeuralResult();
+                    usedNeural = PresentNeuralResult(cfg);
                 }
                 if (!usedNeural) RunCompositeAndReshadePass(cfg, interpT);
                 hasDisplayedFrame_ = true;
@@ -308,47 +309,19 @@ public:
             return;
         }
 
-        const float srcAspect = static_cast<float>(texW_) / static_cast<float>(texH_);
-        const float dstAspect = static_cast<float>(vpW) / static_cast<float>(vpH);
-        const float sx = std::clamp(cfg.aspectStretchX, 0.40f, 2.00f);
-        const float sy = std::clamp(cfg.aspectStretchY, 0.40f, 2.00f);
-
-        float drawW = static_cast<float>(vpW);
-        float drawH = static_cast<float>(vpH);
-        float drawX = static_cast<float>(vpX);
-        float drawY = static_cast<float>(vpY);
-        float blitUvX = 1.0f;
-        float blitUvY = 1.0f;
-
-        if (cfg.aspectStretchMode == 0) {
-            // Mode 0: Full Screen Stretch (Edge-to-Edge, Zero Black Bars!)
-            // If aspectApplyToRecording is ON, PSComposite already baked (sx, sy) into outputTex_
-            if (!cfg.aspectApplyToRecording) {
-                blitUvX = sx;
-                blitUvY = sy;
-            }
-        } else {
-            // Mode 1: Fit Aspect Frame (Keep 100% Full PS5 HUD, Zero Crop!)
-            const float targetAspect = std::clamp(srcAspect * (sx / sy), 0.35f, 4.0f);
-            if (dstAspect > targetAspect) {
-                drawW = drawH * targetAspect;
-                drawX = static_cast<float>(vpX) + (static_cast<float>(vpW) - drawW) * 0.5f;
-            } else {
-                drawH = drawW / targetAspect;
-                drawY = static_cast<float>(vpY) + (static_cast<float>(vpH) - drawH) * 0.5f;
-            }
-            if (cfg.aspectApplyToRecording) {
-                // Undo outputTex_'s internal recording letterbox/pillarbox so ultrawide monitors never windowbox!
-                const float compX = std::min(1.0f, targetAspect / srcAspect);
-                const float compY = std::min(1.0f, srcAspect / targetAspect);
-                blitUvX = 1.0f / std::max(0.1f, compX);
-                blitUvY = 1.0f / std::max(0.1f, compY);
-            }
-        }
+        // Shared with the recording bake (RunCompositeAndReshadePass): one set of numbers, so the
+        // window and the MP4 always agree. Fill mode covers the whole viewport at any window size.
+        const StretchLayout lay = ComputeStretchLayout(texW_, texH_, vpW, vpH, cfg.aspectStretchMode,
+                                                       cfg.aspectStretchX, cfg.aspectStretchY,
+                                                       cfg.aspectApplyToRecording);
+        const float drawX = static_cast<float>(vpX) + lay.rectX;
+        const float drawY = static_cast<float>(vpY) + lay.rectY;
+        const float drawW = lay.rectW;
+        const float drawH = lay.rectH;
 
         CompositeConstants blitCb{};
-        blitCb.uvScaleX = blitUvX;
-        blitCb.uvScaleY = blitUvY;
+        blitCb.uvScaleX = lay.blitX;
+        blitCb.uvScaleY = lay.blitY;
         ctx_->UpdateSubresource(cbComposite_, 0, nullptr, &blitCb, 0, 0);
 
         // Save/restore minimal D3D11 pipeline state so ImGui renders cleanly right after!
@@ -772,6 +745,9 @@ private:
                      D3D11_USAGE_DEFAULT, 0, &diffGpuTex_, nullptr, &diffGpuRtv_)) return false;
         if (!makeTex(16, 9, DXGI_FORMAT_R8_UNORM, 0,
                      D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &diffStageTex_, nullptr, nullptr)) return false;
+        // Neural frame upload texture (BGRA, sampled by the bake pass)
+        if (!makeTex(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE,
+                     D3D11_USAGE_DEFAULT, 0, &neuralTex_, &neuralSrv_, nullptr)) return false;
         // CPU readback of real frames for the neural (RIFE) engine
         if (!makeTex(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0,
                      D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &readbackTex_, nullptr, nullptr)) return false;
@@ -798,6 +774,7 @@ private:
         rel(flowRawRtv_); rel(flowRawSrv_); rel(flowRawTex_);
         rel(flowSmoothRtv_); rel(flowSmoothSrv_); rel(flowSmoothTex_);
         rel(diffGpuRtv_); rel(diffGpuTex_); rel(diffStageTex_); rel(readbackTex_);
+        rel(neuralSrv_); rel(neuralTex_);
         neuralPrevValid_ = false;
         texW_ = texH_ = flowW_ = flowH_ = 0;
     }
@@ -962,14 +939,38 @@ private:
 
     // Uploads the newest finished neural frame into outputTex_. Returns false when none is ready
     // for the current pair (the caller then uses the optical-flow composite).
-    bool PresentNeuralResult() {
+    bool PresentNeuralResult(const RealGta6OverlayConfig& cfg) {
+        bake_ = ComputeStretchLayout(texW_, texH_, texW_, texH_, cfg.aspectStretchMode,
+                                     cfg.aspectStretchX, cfg.aspectStretchY, cfg.aspectApplyToRecording);
         std::vector<uint8_t> bgra;
         int w = 0, h = 0;
         float t = 0.0f;
         uint64_t version = 0;
         if (!rife_->TakeResult(bgra, w, h, t, version)) return false;
         if (version != neuralVersion_ || w != texW_ || h != texH_) return false;
-        ctx_->UpdateSubresource(outputTex_, 0, nullptr, bgra.data(), static_cast<UINT>(w * 4), 0);
+        // Upload the neural frame, then bake it into outputTex_ with the same stretch as the
+        // Default composite, so neural frames never change size or position against real frames.
+        ctx_->UpdateSubresource(neuralTex_, 0, nullptr, bgra.data(), static_cast<UINT>(w * 4), 0);
+        CompositeConstants cc{};
+        cc.uvScaleX = bake_.bakeX;
+        cc.uvScaleY = bake_.bakeY;
+        ctx_->UpdateSubresource(cbComposite_, 0, nullptr, &cc, 0, 0);
+        D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(texW_), static_cast<float>(texH_), 0.0f, 1.0f };
+        ctx_->OMSetRenderTargets(1, &outputRtv_, nullptr);
+        ctx_->RSSetViewports(1, &vp);
+        ctx_->RSSetState(rsSolid_);
+        float bf[4] = { 0, 0, 0, 0 };
+        ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
+        ctx_->IASetInputLayout(nullptr);
+        ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx_->VSSetShader(vsFullscreen_, nullptr, 0);
+        ctx_->PSSetShader(psBlit_, nullptr, 0);
+        ctx_->PSSetConstantBuffers(1, 1, &cbComposite_);
+        ctx_->PSSetSamplers(0, 1, &smpLinear_);
+        ctx_->PSSetShaderResources(0, 1, &neuralSrv_);
+        ctx_->Draw(3, 0);
+        ID3D11ShaderResourceView* nullSrv[1] = { nullptr };
+        ctx_->PSSetShaderResources(0, 1, nullSrv);
         ++neuralFramesShown_;
         return true;
     }
@@ -1054,22 +1055,12 @@ private:
         cc.acesStrength  = (cfg.reshadeEnabled && cfg.fxAcesEnabled) ? cfg.fxAcesStrength : 0.0f;
         cc.vignette      = (cfg.reshadeEnabled && cfg.fxVignetteEnabled) ? cfg.fxVignette : 0.0f;
 
-        // Apply custom Horizontal/Vertical stretch into outputTex_ if user wants recordings to match!
-        cc.uvScaleX = 1.0f;
-        cc.uvScaleY = 1.0f;
-        if (cfg.aspectApplyToRecording) {
-            const float sx = std::clamp(cfg.aspectStretchX, 0.40f, 2.00f);
-            const float sy = std::clamp(cfg.aspectStretchY, 0.40f, 2.00f);
-            if (cfg.aspectStretchMode == 0) {
-                cc.uvScaleX = sx;
-                cc.uvScaleY = sy;
-            } else {
-                const float srcAspect = static_cast<float>(texW_) / static_cast<float>(std::max(1, texH_));
-                const float targetAspect = std::clamp(srcAspect * (sx / sy), 0.35f, 4.0f);
-                cc.uvScaleX = std::min(1.0f, targetAspect / srcAspect);
-                cc.uvScaleY = std::min(1.0f, srcAspect / targetAspect);
-            }
-        }
+        // Recording bake (see stretch_layout.h): the MP4 texture gets the same stretch as the window.
+        const StretchLayout bake = ComputeStretchLayout(texW_, texH_, texW_, texH_, cfg.aspectStretchMode,
+                                                        cfg.aspectStretchX, cfg.aspectStretchY,
+                                                        cfg.aspectApplyToRecording);
+        cc.uvScaleX = bake.bakeX;
+        cc.uvScaleY = bake.bakeY;
 
         ctx_->UpdateSubresource(cbComposite_, 0, nullptr, &cc, 0, 0);
 
@@ -1531,6 +1522,9 @@ float4 PSComposite(VSOut i) : SV_Target {
     int                       rifeSel_        = 0;
     double                    lastNeuralTryMs_ = 0.0;
     ID3D11Texture2D*          readbackTex_    = nullptr;
+    ID3D11Texture2D*          neuralTex_      = nullptr;
+    ID3D11ShaderResourceView* neuralSrv_      = nullptr;
+    StretchLayout             bake_{};
     std::vector<uint8_t>      neuralPrev_;
     bool                      neuralPrevValid_ = false;
     uint64_t                  neuralVersion_  = 0;

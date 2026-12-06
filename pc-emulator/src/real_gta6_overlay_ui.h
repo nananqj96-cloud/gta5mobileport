@@ -1997,6 +1997,9 @@ private:
                 ImGui::Separator();
                 ImGui::Spacing();
 
+                if (cfg.aspectStretchMode == 0) {
+                    ImGui::TextDisabled("Stretch to Fill: the picture always covers the whole window. Above 1.00x crops the edges; below 1.00x is ignored (no black bars).");
+                }
                 // Horizontal Stretch Slider + quick nudges
                 if (boldFont) ImGui::PushFont(boldFont);
                 ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f), "HORIZONTAL STRETCH  (Left <-> Right):");
