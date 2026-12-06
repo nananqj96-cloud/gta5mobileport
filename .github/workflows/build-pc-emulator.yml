@@ -44,6 +44,10 @@ jobs:
           if errorlevel 1 exit /b 1
           %TEMP%\frame_gen_test.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /Fe:%TEMP%\rife_convert_test.exe pc-emulator\tests\rife_convert_test.cpp
+          if errorlevel 1 exit /b 1
+          %TEMP%\rife_convert_test.exe
+          if errorlevel 1 exit /b 1
           node pc-emulator\tests\supermarket_fire_test.js
           if errorlevel 1 exit /b 1
           node pc-emulator\tests\supermarket_menu_test.js

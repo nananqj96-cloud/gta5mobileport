@@ -26,10 +26,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "real_gta6_config.h"
 #include "frame_gen_pacing.h"
+#include "fg_model_store.h"
+#include "rife_onnx.h"
 
 namespace vicebox {
 
@@ -73,6 +77,7 @@ public:
 
     void Shutdown() {
         StopCapture();
+        rife_.reset();  // join the neural worker before the GPU resources go away
         ReleaseFrameResources();
         ReleaseStaticResources();
         if (ctx_) { ctx_->Release(); ctx_ = nullptr; }
@@ -161,6 +166,7 @@ public:
         if (!IsCapturing()) return;
 
         const double t0 = NowMs();
+        UpdateNeuralEngine(cfg, t0);
 
         // Auto-upgrade to WGC zero-copy if initial TryStartWgc ran before Qt6 finished creating its surface!
         if (!telemetry_.usingWgc && wgcRetryCount_ < 15 && (t0 - lastWgcRetryMs_) >= 500.0) {
@@ -211,6 +217,9 @@ public:
                 ctx_->CopyResource(currUniqueTex_, incomingTex_);
                 hasCurrUnique_ = true;
 
+                // Neural engine: read back the new real frame and pair it with the previous one.
+                if (NeuralRunning(cfg)) FeedNeuralPair(lastSceneCut_);
+
                 if (lastUniqueMs_ > 0.0 && sinceLastUnique >= 8.0 && sinceLastUnique <= 150.0) {
                     avgUniquePeriodMs_ = avgUniquePeriodMs_ * 0.80 + sinceLastUnique * 0.20;
                 }
@@ -260,7 +269,14 @@ public:
             if (presentDue) {
                 telemetry_.showingGenFrame = isGen;
 
-                RunCompositeAndReshadePass(cfg, interpT);
+                // Neural midframe when the RIFE engine has one ready for this pair; otherwise the
+                // Default optical-flow composite (also used for real frames at interpT = 1).
+                bool usedNeural = false;
+                if (isGen && NeuralRunning(cfg)) {
+                    rife_->Request(interpT);
+                    usedNeural = PresentNeuralResult();
+                }
+                if (!usedNeural) RunCompositeAndReshadePass(cfg, interpT);
                 hasDisplayedFrame_ = true;
                 ++outputFrameCount_;
                 ++outputFramesInWindow_;
@@ -756,6 +772,10 @@ private:
                      D3D11_USAGE_DEFAULT, 0, &diffGpuTex_, nullptr, &diffGpuRtv_)) return false;
         if (!makeTex(16, 9, DXGI_FORMAT_R8_UNORM, 0,
                      D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &diffStageTex_, nullptr, nullptr)) return false;
+        // CPU readback of real frames for the neural (RIFE) engine
+        if (!makeTex(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0,
+                     D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &readbackTex_, nullptr, nullptr)) return false;
+        neuralPrevValid_ = false;
 
         texW_ = w;
         texH_ = h;
@@ -777,7 +797,8 @@ private:
         rel(lumaCurrRtv_); rel(lumaCurrSrv_); rel(lumaCurrTex_);
         rel(flowRawRtv_); rel(flowRawSrv_); rel(flowRawTex_);
         rel(flowSmoothRtv_); rel(flowSmoothSrv_); rel(flowSmoothTex_);
-        rel(diffGpuRtv_); rel(diffGpuTex_); rel(diffStageTex_);
+        rel(diffGpuRtv_); rel(diffGpuTex_); rel(diffStageTex_); rel(readbackTex_);
+        neuralPrevValid_ = false;
         texW_ = texH_ = flowW_ = flowH_ = 0;
     }
 
@@ -876,6 +897,82 @@ private:
         float uvScaleY;       // >1.0 vertical stretch, <1.0 vertical squeeze
         float pad2;
     };
+
+    // ---- Neural (RIFE, ONNX Runtime) frame interpolation -------------------------------
+    // Loads the selected downloaded model on a worker thread. Retries once per second until
+    // the model and runtime files exist; the status line shows what is happening.
+    void UpdateNeuralEngine(const RealGta6OverlayConfig& cfg, double t0) {
+        const int sel = (cfg.frameGenEnabled && cfg.frameGenModel > 0 && cfg.frameGenModel <= kFgModelCount)
+                            ? cfg.frameGenModel : 0;
+        if (sel != rifeSel_) {
+            rife_.reset();
+            neuralPrevValid_ = false;
+            rifeSel_ = sel;
+            lastNeuralTryMs_ = 0.0;
+        }
+        if (sel == 0) {
+            FgNeuralStatusSet("Neural model: off (Default optical flow)");
+            return;
+        }
+        if (rife_) {
+            FgNeuralStatusSet(rife_->Status());
+            return;
+        }
+        if ((t0 - lastNeuralTryMs_) < 1000.0 && lastNeuralTryMs_ > 0.0) return;
+        lastNeuralTryMs_ = t0;
+        const FgModelInfo& m = kFgModels[sel - 1];
+        if (!FgModelDownloader::IsReady(m) || !FgModelDownloader::RuntimeReady()) {
+            FgNeuralStatusSet("Neural model not downloaded yet - press Download in the Frame Gen tab");
+            return;
+        }
+        rife_ = std::make_unique<vicebox::RifeWorker>();
+        rife_->Start(FgModelDownloader::RuntimeDirPath(), FgModelDownloader::ModelPath(m));
+        FgNeuralStatusSet("Neural model: loading...");
+    }
+
+    bool NeuralRunning(const RealGta6OverlayConfig& cfg) const {
+        return rife_ && cfg.frameGenEnabled && !cfg.fakeFpsEnabled && rife_->Ready() && texW_ > 0 && texH_ > 0;
+    }
+
+    // Copies the GPU texture to CPU BGRA (texW_ x texH_).
+    bool ReadBackTexture(ID3D11Texture2D* src, std::vector<uint8_t>& dst) {
+        ctx_->CopyResource(readbackTex_, src);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(ctx_->Map(readbackTex_, 0, D3D11_MAP_READ, 0, &m))) return false;
+        const size_t rowBytes = static_cast<size_t>(texW_) * 4;
+        dst.resize(rowBytes * texH_);
+        const uint8_t* srcBytes = static_cast<const uint8_t*>(m.pData);
+        for (int y = 0; y < texH_; ++y) {
+            std::memcpy(dst.data() + rowBytes * y, srcBytes + static_cast<size_t>(m.RowPitch) * y, rowBytes);
+        }
+        ctx_->Unmap(readbackTex_, 0);
+        return true;
+    }
+
+    // Called once per new real frame: sends (previous real frame, new real frame) to the engine.
+    void FeedNeuralPair(bool sceneCut) {
+        std::vector<uint8_t> curr;
+        if (!ReadBackTexture(currUniqueTex_, curr)) { neuralPrevValid_ = false; return; }
+        if (neuralPrevValid_ && !sceneCut) {
+            neuralVersion_ = rife_->SetPair(std::move(neuralPrev_), std::vector<uint8_t>(curr), texW_, texH_);
+        }
+        neuralPrev_ = std::move(curr);
+        neuralPrevValid_ = true;
+    }
+
+    // Uploads the newest finished neural frame into outputTex_. Returns false when none is ready
+    // for the current pair (the caller then uses the optical-flow composite).
+    bool PresentNeuralResult() {
+        std::vector<uint8_t> bgra;
+        int w = 0, h = 0;
+        float t = 0.0f;
+        uint64_t version = 0;
+        if (!rife_->TakeResult(bgra, w, h, t, version)) return false;
+        if (version != neuralVersion_ || w != texW_ || h != texH_) return false;
+        ctx_->UpdateSubresource(outputTex_, 0, nullptr, bgra.data(), static_cast<UINT>(w * 4), 0);
+        ++neuralFramesShown_;
+        return true;
+    }
 
     void RunOpticalFlowPasses(const RealGta6OverlayConfig& cfg) {
         D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(flowW_), static_cast<float>(flowH_), 0.0f, 1.0f };
@@ -1428,6 +1525,16 @@ float4 PSComposite(VSOut i) : SV_Target {
     std::string lastWgcDiag_;
 
     CompositorTelemetry telemetry_;
+
+    // Neural RIFE engine state (render-thread side)
+    std::unique_ptr<vicebox::RifeWorker> rife_;
+    int                       rifeSel_        = 0;
+    double                    lastNeuralTryMs_ = 0.0;
+    ID3D11Texture2D*          readbackTex_    = nullptr;
+    std::vector<uint8_t>      neuralPrev_;
+    bool                      neuralPrevValid_ = false;
+    uint64_t                  neuralVersion_  = 0;
+    uint64_t                  neuralFramesShown_ = 0;
 };
 
 } // namespace vicebox

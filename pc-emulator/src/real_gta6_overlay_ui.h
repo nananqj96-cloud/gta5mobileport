@@ -1227,14 +1227,19 @@ private:
                 ImGui::TextWrapped("%s", m.detail);
                 if (dl.IsBusy()) {
                     ImGui::ProgressBar(static_cast<float>(dl.Progress()), ImVec2(320.0f, 0.0f));
-                } else if (FgModelDownloader::IsReady(m)) {
-                    ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f), "Model file ready on this PC.");
+                } else if (FgModelDownloader::IsReady(m) && FgModelDownloader::RuntimeReady()) {
+                    ImGui::TextColored(ImVec4(0.18f, 0.96f, 0.56f, 1.0f), "Model and ONNX Runtime ready on this PC.");
                 } else if (ImGui::Button("Download model from the cloud", ImVec2(260.0f, 28.0f))) {
                     dl.StartDownload(m);
                 }
                 if (!dl.Status().empty()) ImGui::TextDisabled("%s", dl.Status().c_str());
-                ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
-                    "Neural inference is not wired up yet: frames still use the Default optical flow.");
+                const std::string engine = FgNeuralStatusGet();
+                const bool engineOk = engine.find("running") != std::string::npos;
+                ImGui::TextColored(engineOk ? ImVec4(0.18f, 0.96f, 0.56f, 1.0f) : ImVec4(1.0f, 0.68f, 0.36f, 1.0f),
+                    "%s", engine.c_str());
+                if (!engineOk) {
+                    ImGui::TextDisabled("Until the neural engine runs, generated frames use the Default optical flow.");
+                }
             }
         }
 
