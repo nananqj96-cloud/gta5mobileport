@@ -35,7 +35,14 @@ public:
         Shutdown();
         const std::wstring dllPath = runtimeDir + L"\\onnxruntime.dll";
         dll_ = LoadLibraryExW(dllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!dll_) { err = "onnxruntime.dll could not be loaded"; return false; }
+        if (!dll_) {
+            const DWORD code = GetLastError();
+            err = "onnxruntime.dll could not be loaded (Windows error " + std::to_string(code) + ")";
+            if (code == ERROR_MOD_NOT_FOUND || code == ERROR_DLL_NOT_FOUND || code == 126) {
+                err += "; install the Microsoft Visual C++ 2015-2022 x64 Redistributable";
+            }
+            return false;
+        }
 
         auto getBase = reinterpret_cast<const OrtApiBase* (ORT_API_CALL*)(void)>(
             GetProcAddress(dll_, "OrtGetApiBase"));
